@@ -135,15 +135,32 @@ test('cacheTagHeaders joins tags, keeps previews private and respects private re
   };
   const tagged = await run(undefined, (res) => {
     cacheTagHeaders(res, ['ez-all', 'c1'], 'cloudflare');
-    assert.deepEqual(cacheTagHeaders(res, ['c2'], 'cloudflare'), { 'Cache-Tag': 'ez-all,c1,c2' });
+    assert.equal(cacheTagHeaders(res, ['c2'], 'cloudflare'), 'tagged');
   });
   assert.equal(tagged.headers.get('cache-tag'), 'ez-all,c1,c2');
   const preview = await run('exp_preview=abc', (res) => {
     res.setHeader('Cache-Tag', 'old');
-    cacheTagHeaders(res, ['c1'], 'cloudflare');
+    res.setHeader('CDN-Cache-Control', 'max-age=600');
+    res.setHeader('Vercel-CDN-Cache-Control', 'max-age=600');
+    assert.equal(cacheTagHeaders(res, ['c1'], 'cloudflare'), 'private');
   });
   assert.equal(preview.headers.get('cache-tag'), null);
   assert.equal(preview.headers.get('cache-control'), 'private, no-store');
+  assert.equal(preview.headers.get('cdn-cache-control'), null);
+  assert.equal(preview.headers.get('vercel-cdn-cache-control'), null);
+  assert.match(preview.headers.get('vary') ?? '', /Cookie/);
+  const overflow = await run(undefined, (res) => {
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    assert.equal(cacheTagHeaders(res, Array.from({ length: 3000 }, (_, i) => `c${i}`), 'cloudflare'), 'overflow');
+    assert.equal(cacheTagHeaders(res, ['c1'], 'cloudflare'), 'overflow');
+  });
+  assert.equal(overflow.headers.get('cache-control'), 'no-store');
+  assert.equal(overflow.headers.get('cache-tag'), null);
+  const missing = await run(undefined, (res) => {
+    res.statusCode = 404;
+    assert.equal(cacheTagHeaders(res, ['c1'], 'cloudflare'), 'skipped');
+  });
+  assert.equal(missing.headers.get('cache-tag'), null);
   const already = await run(undefined, (res) => {
     res.setHeader('Cache-Control', 'no-store');
     cacheTagHeaders(res, ['c1'], 'fastly');

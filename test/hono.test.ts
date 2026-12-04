@@ -44,22 +44,51 @@ test('a Hono app: webhook, preview and exit on c.req.raw', async () => {
   assert.equal(exit.headers.get('location'), '/');
 });
 
-test('cacheTagHeaders on a Hono context', async () => {
+test('cacheTagHeaders on a Hono context: joins tags on c.res, previews private, overflow no-store', async () => {
   const app = new Hono();
   app.get('/page', (c) => {
+    c.header('Cache-Control', 'public, max-age=60');
+    c.header('CDN-Cache-Control', 'max-age=3600');
     cacheTagHeaders(c, ['ez-all', 'c1'], 'cloudflare');
+    cacheTagHeaders(c, ['c2'], 'cloudflare');
     return c.text('page');
   });
   app.get('/many', (c) => {
-    cacheTagHeaders(c, Array.from({ length: 3000 }, (_, i) => `c${i}`), 'cloudflare', { fallbackMaxAge: 30 });
+    cacheTagHeaders(c, Array.from({ length: 3000 }, (_, i) => `c${i}`), 'cloudflare');
+    cacheTagHeaders(c, ['c1'], 'cloudflare');
+    return c.text('page');
+  });
+  app.get('/opt-in', (c) => {
+    cacheTagHeaders(c, Array.from({ length: 3000 }, (_, i) => `c${i}`), 'cloudflare', { overflowCacheControl: 'public, max-age=30' });
     return c.text('page');
   });
   const page = await app.request('/page');
-  assert.equal(page.headers.get('cache-tag'), 'ez-all,c1');
+  assert.equal(page.headers.get('cache-tag'), 'ez-all,c1,c2', 'the second call joins the tags of the first');
+  assert.equal(page.headers.get('cdn-cache-control'), 'max-age=3600');
   const preview = await app.request('/page', { headers: { Cookie: 'exp_preview=t' } });
   assert.equal(preview.headers.get('cache-tag'), null);
   assert.equal(preview.headers.get('cache-control'), 'private, no-store');
+  assert.equal(preview.headers.get('cdn-cache-control'), null, 'no CDN cache header on a draft');
+  assert.match(preview.headers.get('vary') ?? '', /Cookie/);
   const many = await app.request('/many');
   assert.equal(many.headers.get('cache-tag'), null);
-  assert.equal(many.headers.get('cache-control'), 'public, max-age=30');
+  assert.equal(many.headers.get('cache-control'), 'no-store');
+  assert.equal((await app.request('/opt-in')).headers.get('cache-control'), 'public, max-age=30');
+});
+
+test('Hono: preview with secure and baseUrl, 405 with Allow, limits checked at build time', async () => {
+  const app = new Hono();
+  app.get('/api/preview', exponentialPreview({ client: previewClient, secure: true, baseUrl: 'https://www.example.com' }));
+  app.get('/api/preview/exit', exponentialPreviewExit({ baseUrl: 'https://www.example.com' }));
+  app.get('/api/revalidate', exponentialWebhook({ secret: SECRET, invalidate: () => undefined }));
+  const preview = await app.request('http://internal:8080/api/preview?token=good&to=/a');
+  assert.match(preview.headers.get('set-cookie') ?? '', /; Secure$/, 'secure on an http address');
+  assert.equal(preview.headers.get('location'), '/a');
+  assert.equal((await app.request('http://internal:8080/api/preview/exit')).status, 307);
+  const get = await app.request('/api/revalidate');
+  assert.equal(get.status, 405);
+  assert.equal(get.headers.get('allow'), 'POST');
+  for (const bad of [Number.NaN, -5, 0]) {
+    assert.throws(() => exponentialWebhook({ secret: SECRET, invalidate: () => undefined, limitBytes: bad }), TypeError);
+  }
 });

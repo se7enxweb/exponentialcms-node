@@ -1,6 +1,6 @@
 /**
  * @exponentialcms/node: Node server integration for the Exponential CMS. The root holds the shared pieces (raw bodies,
- * Web Request and Response conversion, cache headers); the adapters are subpaths:
+ * Web Request and Response conversion, cache headers on Node responses); the adapters are subpaths:
  *
  *   import { exponentialWebhook } from '@exponentialcms/node/express';
  *   import { exponentialFastify } from '@exponentialcms/node/fastify';
@@ -10,13 +10,15 @@
 
 export {
   DEFAULT_BODY_LIMIT,
+  MethodNotAllowedError,
   PayloadTooLargeError,
   RawBodyUnavailableError,
+  checkLimit,
   rawBodyOf,
   readRawBody,
   sendWebResponse,
   toWebRequest,
 } from './node.js';
 export type { IncomingMessageLike, ParsedRequestLike, ReadableRequestLike, ServerResponseLike, WebRequestOptions } from './node.js';
-export { cacheHeaderChange, tagHeaderName } from './tags.js';
-export type { CacheHeaderChange, CacheHeaderOptions } from './tags.js';
+export { applyNodeCacheTags, hasPreviewCookie, tagHeaderName } from './tags.js';
+export type { CacheTagOptions, HeaderTarget } from './tags.js';

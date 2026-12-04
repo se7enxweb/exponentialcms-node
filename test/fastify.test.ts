@@ -19,7 +19,9 @@ function fakeFastify() {
   const instance: FastifyInstanceLike = {
     removeAllContentTypeParsers: () => void removed++,
     addContentTypeParser: (type, options, parser) => void parsers.push({ type, options, parser }),
-    route: (o) => void routes.set(`${String(o.method)} ${o.url}`, { handler: o.handler, bodyLimit: o.bodyLimit }),
+    route: (o) => {
+      for (const method of Array.isArray(o.method) ? o.method : [o.method]) routes.set(`${method} ${o.url}`, { handler: o.handler, bodyLimit: o.bodyLimit });
+    },
   };
   async function inject(method: string, url: string, headers: Record<string, string> = {}, body?: string) {
     const route = routes.get(`${method} ${url.split('?')[0]}`);
@@ -61,7 +63,7 @@ test('the plugin keeps bodies raw in its own context and registers the routes', 
   assert.equal(fake.removed(), 1, 'the JSON parser of this context is removed');
   assert.equal(fake.parsers[0]?.type, '*');
   assert.deepEqual(fake.parsers[0]?.options, { parseAs: 'buffer', bodyLimit: 4096 });
-  assert.deepEqual([...fake.routes.keys()].sort(), ['GET /preview', 'GET /preview/exit', 'POST /revalidate']);
+  assert.deepEqual([...fake.routes.keys()].sort(), ['GET /preview', 'GET /preview/exit', 'HEAD /preview', 'HEAD /preview/exit', 'POST /revalidate']);
   assert.equal(fake.routes.get('POST /revalidate')?.bodyLimit, 4096);
 
   const ok = await signed();
@@ -86,12 +88,12 @@ test('routes are optional and can be renamed; a route must be a path', async () 
     webhook: { secret: SECRET, invalidate: () => undefined, route: '/hooks/exp' },
     previewExit: { route: '/leave', cookieName: 'p' },
   });
-  assert.deepEqual([...fake.routes.keys()].sort(), ['GET /leave', 'POST /hooks/exp']);
+  assert.deepEqual([...fake.routes.keys()].sort(), ['GET /leave', 'HEAD /leave', 'POST /hooks/exp']);
   const exit = await fake.inject('GET', '/leave');
   assert.match(String(exit.headers['set-cookie']), /^p=;/);
   const none = fakeFastify();
   await exponentialFastify(none.instance, { preview: { client: previewClient }, previewExit: false });
-  assert.deepEqual([...none.routes.keys()], ['GET /preview']);
+  assert.deepEqual([...none.routes.keys()].sort(), ['GET /preview', 'HEAD /preview']);
   await assert.rejects(exponentialFastify(fakeFastify().instance, { webhook: { secret: 's', invalidate: () => undefined, route: 'x' } }), TypeError);
 });
 
@@ -110,4 +112,39 @@ test('cacheTagHeaders on a reply', () => {
   cacheTagHeaders({ headers: { cookie: 'exp_preview=t' } }, reply, ['c6'], 'netlify');
   assert.equal(headers['Netlify-Cache-Tag'], undefined);
   assert.equal(headers['Cache-Control'], 'private, no-store');
+});
+
+test('preview options carry secure and baseUrl; bodyLimit is checked when the plugin registers', async () => {
+  const fake = fakeFastify();
+  await exponentialFastify(fake.instance, { preview: { client: previewClient, secure: true, baseUrl: 'https://www.example.com' } });
+  const preview = await fake.inject('GET', '/preview?token=good&to=/a');
+  assert.equal(preview.status, 307);
+  assert.match(String(preview.headers['set-cookie']), /; Secure$/);
+  for (const bad of [Number.NaN, -1, 0, 2.5]) {
+    await assert.rejects(exponentialFastify(fakeFastify().instance, { bodyLimit: bad }), TypeError);
+  }
+});
+
+test('cacheTagHeaders on a reply: preview drops CDN headers, overflow is no-store', () => {
+  const headers: Record<string, string | string[]> = { 'CDN-Cache-Control': 'max-age=600' };
+  const reply: FastifyReplyLike = {
+    code: () => reply,
+    header: (n, v) => ((headers[n] = v), reply),
+    removeHeader: (n) => (Reflect.deleteProperty(headers, n), reply),
+    getHeader: (n) => headers[n],
+    send: () => reply,
+  };
+  assert.equal(cacheTagHeaders({ headers: { cookie: 'exp_preview=t' } }, reply, ['c1'], 'cloudflare'), 'private');
+  assert.equal(headers['CDN-Cache-Control'], undefined);
+  const other: Record<string, string | string[]> = {};
+  const reply2: FastifyReplyLike = {
+    code: () => reply2,
+    header: (n, v) => ((other[n] = v), reply2),
+    removeHeader: (n) => (Reflect.deleteProperty(other, n), reply2),
+    getHeader: (n) => other[n],
+    send: () => reply2,
+    statusCode: 200,
+  };
+  assert.equal(cacheTagHeaders({ headers: {} }, reply2, Array.from({ length: 3000 }, (_, i) => `c${i}`), 'cloudflare'), 'overflow');
+  assert.equal(other['Cache-Control'], 'no-store');
 });

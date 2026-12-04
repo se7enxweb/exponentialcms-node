@@ -32,6 +32,8 @@ function fastifyReply() {
     code: (s) => void (out.status = s),
     header: (n, v) => void (out.headers[n.toLowerCase()] = v),
     send: (p) => void (out.body = p),
+    getHeader: (n) => out.headers[n.toLowerCase()],
+    removeHeader: (n) => void Reflect.deleteProperty(out.headers, n.toLowerCase()),
   };
   return { reply, out };
 }
@@ -67,13 +69,27 @@ test('without the raw body, the webhook answers 500 and names rawBody: true', as
   assert.equal(get.out.status, 405);
 });
 
-test('an error of invalidate answers 500 and is thrown on for Nest to log', async () => {
-  const webhook = exponentialWebhook({ secret: SECRET, invalidate: () => Promise.reject(new Error('cdn down')) });
+test('an error of invalidate answers 500 and is logged, not thrown after the answer', async () => {
+  const logged: unknown[] = [];
+  const webhook = exponentialWebhook({
+    secret: SECRET,
+    invalidate: () => Promise.reject(new Error('cdn down')),
+    logger: { error: (_message, error) => void logged.push(error) },
+  });
   const ok = await signed();
   const headers = Object.fromEntries(Object.entries(ok.headers).map(([k, v]) => [k.toLowerCase(), v]));
   const e = expressRes();
-  await assert.rejects(webhook({ method: 'POST', headers, rawBody: ok.body }, e.res), /cdn down/);
+  await webhook({ method: 'POST', headers, rawBody: ok.body }, e.res);
   assert.equal(e.out.status, 500);
+  assert.match(String(logged[0]), /cdn down/);
+  assert.throws(() => exponentialWebhook({ secret: SECRET, invalidate: () => undefined, limitBytes: -1 }), TypeError);
+});
+
+test('TRACE on a preview route answers 405 with Allow', async () => {
+  const e = expressRes();
+  await exponentialPreview({ client: previewClient })({ method: 'TRACE', url: '/api/preview', headers: {} }, e.res);
+  assert.equal(e.out.status, 405);
+  assert.equal(e.out.headers['allow'], 'GET, HEAD');
 });
 
 test('preview and exit write to an Express response and to a Fastify reply', async () => {

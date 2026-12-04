@@ -61,8 +61,33 @@ export class RawBodyUnavailableError extends Error {
   }
 }
 
+/** The method of the request cannot become a Web Request (CONNECT, TRACE, TRACK): answer 405. */
+export class MethodNotAllowedError extends Error {
+  readonly status = 405;
+  constructor(readonly method: string) {
+    super(`the method ${method} is not allowed`);
+    this.name = 'MethodNotAllowedError';
+  }
+}
+
 /** The default limit of a webhook body: 1 MB. */
 export const DEFAULT_BODY_LIMIT = 1_048_576;
+
+/**
+ * Checks a byte limit option when a handler is built (a positive integer; NaN, 0, negatives and fractions throw), so a
+ * typo fails at start-up and not on the first request.
+ *
+ *   const limit = checkLimit(options.limitBytes, 'limitBytes');
+ */
+export function checkLimit(value: number | undefined, name = 'limitBytes'): number {
+  const out = value ?? DEFAULT_BODY_LIMIT;
+  if (!Number.isInteger(out) || out < 1) {
+    throw new TypeError(`${name} is a positive integer number of bytes`);
+  }
+  return out;
+}
+
+const FORBIDDEN_METHODS = new Set(['CONNECT', 'TRACE', 'TRACK']);
 
 const HOST = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/;
 
@@ -78,10 +103,9 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
  *   const request = toWebRequest(req, body);
  */
 export async function readRawBody(req: ReadableRequestLike, limitBytes: number = DEFAULT_BODY_LIMIT): Promise<Uint8Array> {
-  if (!Number.isFinite(limitBytes) || limitBytes < 0) {
-    throw new TypeError('limitBytes is a number of bytes of 0 or more');
-  }
-  const declared = Number(firstHeader(req.headers['content-length']));
+  checkLimit(limitBytes);
+  const length = firstHeader(req.headers['content-length']);
+  const declared = length !== undefined && /^\s*\d+\s*$/.test(length) ? Number(length) : Number.NaN;
   if (Number.isFinite(declared) && declared > limitBytes) {
     throw new PayloadTooLargeError(limitBytes);
   }
@@ -128,6 +152,7 @@ export interface ParsedRequestLike extends IncomingMessageLike {
  *   const body = await rawBodyOf(req);
  */
 export async function rawBodyOf(req: ParsedRequestLike, limitBytes: number = DEFAULT_BODY_LIMIT): Promise<Uint8Array | string> {
+  checkLimit(limitBytes);
   for (const candidate of [req.rawBody, req.body]) {
     if (candidate instanceof Uint8Array || typeof candidate === 'string') {
       const size = typeof candidate === 'string' ? new TextEncoder().encode(candidate).byteLength : candidate.byteLength;
@@ -148,12 +173,17 @@ export async function rawBodyOf(req: ParsedRequestLike, limitBytes: number = DEF
 
 /**
  * A Web Request of a Node request, for the handlers of @exponentialcms/client. Give the raw body (readRawBody,
- * rawBodyOf) for a POST; a GET or HEAD never carries one.
+ * rawBodyOf) for a POST; a GET or HEAD never carries one. CONNECT, TRACE and TRACK throw MethodNotAllowedError (405).
+ * Without baseUrl, the Host header is trusted (only a well-formed host is used): behind a proxy that passes any Host,
+ * give baseUrl.
  *
  *   const request = toWebRequest(req, await readRawBody(req), { baseUrl: 'https://www.example.com' });
  */
 export function toWebRequest(req: IncomingMessageLike, rawBody?: Uint8Array | string | null, options: WebRequestOptions = {}): Request {
   const method = (req.method ?? 'GET').toUpperCase();
+  if (FORBIDDEN_METHODS.has(method)) {
+    throw new MethodNotAllowedError(method);
+  }
   let origin: string;
   if (options.baseUrl) {
     origin = new URL(options.baseUrl).origin;
@@ -172,8 +202,19 @@ export function toWebRequest(req: IncomingMessageLike, rawBody?: Uint8Array | st
     origin = `${protocol}://${HOST.test(host) ? host : 'localhost'}`;
   }
   const rawPath = req.originalUrl ?? req.url ?? '/';
-  // concatenated, never resolved: a request line of //evil.example/x stays a path of this origin
-  const path = rawPath.startsWith('/') ? rawPath : '/';
+  let path = '/';
+  if (rawPath.startsWith('/')) {
+    // concatenated, never resolved: a request line of //evil.example/x stays a path of this origin
+    path = rawPath;
+  } else if (/^https?:\/\//i.test(rawPath)) {
+    // the absolute form of a request target (GET http://host/path?q HTTP/1.1, sent to proxies): its path and query
+    try {
+      const target = new URL(rawPath);
+      path = target.pathname + target.search;
+    } catch {
+      path = '/';
+    }
+  }
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined || name.startsWith(':')) continue;
@@ -193,11 +234,15 @@ export function toWebRequest(req: IncomingMessageLike, rawBody?: Uint8Array | st
 }
 
 /**
- * Writes a Web Response to a Node response: status, headers (every Set-Cookie on its own) and body.
+ * Writes a Web Response to a Node response: status, headers (every Set-Cookie on its own) and body. Throws when the
+ * response was sent already (headersSent).
  *
  *   await sendWebResponse(res, await handler(toWebRequest(req)));
  */
 export async function sendWebResponse(res: ServerResponseLike, response: Response): Promise<void> {
+  if (res.headersSent) {
+    throw new Error('the response was already sent: sendWebResponse cannot write it again');
+  }
   res.statusCode = response.status;
   const cookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
   response.headers.forEach((value, name) => {

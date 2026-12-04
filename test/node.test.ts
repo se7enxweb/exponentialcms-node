@@ -5,7 +5,10 @@ import {
   DEFAULT_BODY_LIMIT,
   PayloadTooLargeError,
   RawBodyUnavailableError,
-  cacheHeaderChange,
+  MethodNotAllowedError,
+  applyNodeCacheTags,
+  checkLimit,
+  hasPreviewCookie,
   rawBodyOf,
   readRawBody,
   sendWebResponse,
@@ -119,20 +122,84 @@ test('sendWebResponse writes status, headers, every cookie and the body', async 
   assert.equal(written.body, undefined);
 });
 
-test('cacheHeaderChange: tags, joined tags, preview, private responses, overflow', () => {
+test('toWebRequest: the absolute form keeps path and query; CONNECT and TRACE are 405, not a TypeError', () => {
+  assert.equal(toWebRequest({ headers: { host: 'www.example.com' }, url: 'http://other.example/a/b?x=1' }).url, 'http://www.example.com/a/b?x=1');
+  assert.equal(toWebRequest({ headers: { host: 'www.example.com' }, url: 'HTTPS://other.example' }).url, 'http://www.example.com/');
+  for (const method of ['TRACE', 'connect', 'TRACK']) {
+    assert.throws(() => toWebRequest({ method, headers: {} }), (error: unknown) => error instanceof MethodNotAllowedError && error.status === 405);
+  }
+});
+
+test('sendWebResponse refuses a response whose headers were sent', async () => {
+  const res = { statusCode: 200, headersSent: true, setHeader: () => undefined, end: () => undefined };
+  await assert.rejects(sendWebResponse(res, new Response('x')), /already sent/);
+});
+
+test('checkLimit validates byte limits when a handler is built', async () => {
+  assert.equal(checkLimit(undefined), 1_048_576);
+  assert.equal(checkLimit(10), 10);
+  for (const bad of [Number.NaN, -1, 0, 1.5, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => checkLimit(bad, 'limitBytes'), TypeError, String(bad));
+  }
+  await assert.rejects(readRawBody({ headers: {}, async *[Symbol.asyncIterator]() { yield ''; } }, Number.NaN), TypeError);
+});
+
+/** A Node-like response: the headers in a map, as setHeader/getHeader/removeHeader see them. */
+function nodeRes(initial: Record<string, string | string[]> = {}) {
+  const map = new Map<string, string | string[]>(Object.entries(initial).map(([k, v]) => [k.toLowerCase(), v]));
+  const target = {
+    get: (n: string) => map.get(n.toLowerCase()),
+    set: (n: string, v: string) => void map.set(n.toLowerCase(), v),
+    remove: (n: string) => void map.delete(n.toLowerCase()),
+  };
+  return { map, target };
+}
+
+test('applyNodeCacheTags: joined tags, preview, private, Set-Cookie, non-2xx, overflow without public caching', () => {
   assert.equal(tagHeaderName('cloudflare'), 'Cache-Tag');
   assert.equal(tagHeaderName('fastly'), 'Surrogate-Key');
-  assert.deepEqual(cacheHeaderChange(['ez-all', 'c1'], 'cloudflare'), { set: { 'Cache-Tag': 'ez-all,c1' }, remove: [] });
-  assert.deepEqual(cacheHeaderChange(['c2'], 'fastly', { existing: 'ez-all c1', prefix: 's_' }).set, { 'Surrogate-Key': 'ez-all c1 s_c2' });
-  assert.deepEqual(cacheHeaderChange(['c1'], 'cloudflare', { cookieHeader: 'x=1; exp_preview=tok' }), {
-    set: { 'Cache-Control': 'private, no-store' },
-    remove: ['Cache-Tag'],
-  });
-  assert.deepEqual(cacheHeaderChange(['c1'], 'cloudflare', { cookieHeader: 'p=tok', previewCookie: 'p' }).set, { 'Cache-Control': 'private, no-store' });
-  assert.deepEqual(cacheHeaderChange(['c1'], 'cloudflare', { cacheControl: 'private, max-age=0' }), { set: {}, remove: [] });
+  const a = nodeRes();
+  const key = {};
+  assert.equal(applyNodeCacheTags(key, a.target, ['ez-all', 'c1'], 'cloudflare'), 'tagged');
+  assert.equal(applyNodeCacheTags(key, a.target, ['c2'], 'cloudflare', { prefix: 's_' }), 'tagged');
+  assert.equal(a.map.get('cache-tag'), 'ez-all,c1,s_c2');
+
+  const preview = nodeRes({ 'Cache-Control': 'public, max-age=60', 'Cache-Tag': 'c1', 'CDN-Cache-Control': 'max-age=600', 'Surrogate-Control': 'max-age=600', Vary: 'Accept' });
+  assert.equal(applyNodeCacheTags({}, preview.target, ['c2'], 'cloudflare', { preview: true }), 'private');
+  assert.equal(preview.map.get('cache-control'), 'private, no-store');
+  assert.equal(preview.map.has('cache-tag'), false);
+  assert.equal(preview.map.has('cdn-cache-control'), false);
+  assert.equal(preview.map.has('surrogate-control'), false);
+  assert.equal(preview.map.get('vary'), 'Accept, Cookie');
+
+  const priv = nodeRes({ 'Cache-Control': 'private', 'CDN-Cache-Control': 'max-age=600' });
+  assert.equal(applyNodeCacheTags({}, priv.target, ['c1'], 'cloudflare'), 'private');
+  assert.equal(priv.map.has('cdn-cache-control'), false);
+
+  const cookie = nodeRes({ 'Set-Cookie': ['a=1', 'b=2'], 'Cache-Control': 'public, max-age=60' });
+  assert.equal(applyNodeCacheTags({}, cookie.target, ['c1'], 'cloudflare'), 'private');
+  assert.equal(cookie.map.get('cache-control'), 'private, no-store');
+  assert.deepEqual(cookie.map.get('set-cookie'), ['a=1', 'b=2'], 'the cookies are never rewritten');
+
+  const notFound = nodeRes();
+  assert.equal(applyNodeCacheTags({}, notFound.target, ['c1'], 'cloudflare', { status: 404 }), 'skipped');
+  assert.equal(notFound.map.has('cache-tag'), false);
+
   const many = Array.from({ length: 3000 }, (_, i) => `c${i}`);
-  assert.deepEqual(cacheHeaderChange(many, 'cloudflare'), { set: { 'Cache-Control': 'public, max-age=60' }, remove: ['Cache-Tag'] });
-  assert.deepEqual(cacheHeaderChange(many, 'cloudflare', { fallbackMaxAge: 5 }).set, { 'Cache-Control': 'public, max-age=5' });
-  assert.deepEqual(cacheHeaderChange([], 'cloudflare'), { set: {}, remove: [] });
-  assert.throws(() => cacheHeaderChange(['c1'], 'cloudflare', { prefix: 'bad prefix' }), TypeError);
+  const over = nodeRes({ 'Cache-Control': 'public, max-age=600', 'CDN-Cache-Control': 'max-age=600' });
+  const overKey = {};
+  assert.equal(applyNodeCacheTags(overKey, over.target, many, 'cloudflare'), 'overflow');
+  assert.equal(over.map.get('cache-control'), 'no-store', 'never a public fallback by default');
+  assert.equal(over.map.has('cdn-cache-control'), false);
+  over.target.set('Cache-Control', 'public, max-age=600');
+  assert.equal(applyNodeCacheTags(overKey, over.target, ['c1'], 'cloudflare'), 'overflow', 'the overflow is remembered for this response');
+  assert.equal(over.map.get('cache-control'), 'no-store');
+  assert.equal(over.map.has('cache-tag'), false);
+  const optIn = nodeRes();
+  applyNodeCacheTags({}, optIn.target, many, 'cloudflare', { overflowCacheControl: 'public, max-age=30' });
+  assert.equal(optIn.map.get('cache-control'), 'public, max-age=30');
+  assert.equal(hasPreviewCookie('x=1; exp_preview=t'), true);
+  assert.equal(hasPreviewCookie('p=t', 'p'), true);
+  assert.equal(hasPreviewCookie(undefined), false);
+  assert.throws(() => applyNodeCacheTags({}, nodeRes().target, ['c1'], 'cloudflare', { prefix: 'bad prefix' }), TypeError);
 });

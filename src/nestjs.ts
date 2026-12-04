@@ -25,8 +25,10 @@ import {
   type WebhookReceiverOptions,
 } from '@exponentialcms/client';
 import {
+  MethodNotAllowedError,
   PayloadTooLargeError,
   RawBodyUnavailableError,
+  checkLimit,
   rawBodyOf,
   sendWebResponse,
   toWebRequest,
@@ -34,7 +36,7 @@ import {
   type ServerResponseLike,
   type WebRequestOptions,
 } from './node.js';
-import { cacheHeaderChange, tagHeaderName, type CacheHeaderOptions } from './tags.js';
+import { applyNodeCacheTags, hasPreviewCookie, type CacheTagOptions } from './tags.js';
 
 /** What the helpers read of the request of @Req() (an Express request, or a Fastify request with .raw). */
 export type NestRequestLike = ParsedRequestLike;
@@ -43,19 +45,22 @@ export type NestRequestLike = ParsedRequestLike;
 export interface NestFastifyReplyLike {
   code(status: number): unknown;
   header(name: string, value: string | string[]): unknown;
-  removeHeader?(name: string): unknown;
-  getHeader?(name: string): unknown;
+  removeHeader(name: string): unknown;
+  getHeader(name: string): unknown;
   send(payload?: string): unknown;
+  statusCode?: number;
 }
 
 /** The response of @Res(): an Express response (a Node ServerResponse) or a Fastify reply. */
-export type NestResponseLike = (ServerResponseLike & { getHeader?(name: string): unknown; removeHeader?(name: string): unknown }) | NestFastifyReplyLike;
+export type NestResponseLike = (ServerResponseLike & { getHeader(name: string): unknown; removeHeader(name: string): unknown }) | NestFastifyReplyLike;
 
 export type NestHandler = (req: NestRequestLike, res: NestResponseLike) => Promise<void>;
 
 export interface NestWebhookOptions extends WebhookReceiverOptions, WebRequestOptions {
-  /** The largest body read (default 1 MB); a larger one answers 413. */
+  /** The largest body read (default 1 MB, a positive integer); a larger one answers 413. */
   limitBytes?: number;
+  /** Where an error of `invalidate` is logged after the 500 was sent (default console.error; Nest's Logger fits). */
+  logger?: { error(message: string, error?: unknown): void };
 }
 
 function isFastify(res: NestResponseLike): res is NestFastifyReplyLike {
@@ -77,28 +82,31 @@ async function send(res: NestResponseLike, response: Response): Promise<void> {
   else res.send(text);
 }
 
-function plain(status: number, text: string): Response {
-  return new Response(text, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+function plain(status: number, text: string, extra: Record<string, string> = {}): Response {
+  return new Response(text, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...extra } });
 }
 
 /**
  * The webhook route of a controller: checks the signature over req.rawBody (start Nest with { rawBody: true }) and
  * hands the cache tags of the event to `invalidate`. Without the raw body it answers 500 with the reason instead of
- * verifying a serialized copy of the parsed JSON. An error of `invalidate` answers 500 and is thrown on, so Nest
- * logs it.
+ * verifying a serialized copy of the parsed JSON. An error of `invalidate` answers 500 and is logged (`logger`);
+ * the response is complete, so nothing is thrown at Nest afterwards.
  *
  *   @Post('revalidate')
  *   revalidate(@Req() req: RawBodyRequest<Request>, @Res() res: Response) { return this.webhook(req, res); }
  */
 export function exponentialWebhook(options: NestWebhookOptions): NestHandler {
-  const receive = createWebhookReceiver(options);
+  const limit = checkLimit(options.limitBytes);
+  const { logger, ...receiverOptions } = options;
+  const receive = createWebhookReceiver({ ...receiverOptions, maxBodyBytes: limit });
+  const log = logger ?? { error: (message: string, error?: unknown) => console.error(message, error) };
   return async (req, res) => {
     if ((req.method ?? 'GET').toUpperCase() !== 'POST') {
-      return send(res, webhookResponse({ status: 405, reason: 'POST only' }));
+      return send(res, plain(405, 'POST only', { Allow: 'POST' }));
     }
     let body: Uint8Array | string;
     try {
-      body = await rawBodyOf(req, options.limitBytes);
+      body = await rawBodyOf(req, limit);
     } catch (error) {
       if (error instanceof RawBodyUnavailableError) {
         return send(res, plain(500, 'the raw body is not available: create the app with NestFactory.create(AppModule, { rawBody: true })'));
@@ -112,10 +120,21 @@ export function exponentialWebhook(options: NestWebhookOptions): NestHandler {
     try {
       response = webhookResponse(await receive(toWebRequest(req, body, options)));
     } catch (error) {
-      await send(res, plain(500, 'the event could not be handled'));
-      throw error;
+      log.error('the Exponential webhook could not be handled', error);
+      response = plain(500, 'the event could not be handled');
     }
     return send(res, response);
+  };
+}
+
+function guard(handler: NestHandler): NestHandler {
+  return async (req, res) => {
+    try {
+      await handler(req, res);
+    } catch (error) {
+      if (!(error instanceof MethodNotAllowedError)) throw error;
+      await send(res, plain(405, error.message, { Allow: 'GET, HEAD' }));
+    }
   };
 }
 
@@ -127,7 +146,7 @@ export function exponentialWebhook(options: NestWebhookOptions): NestHandler {
  */
 export function exponentialPreview(options: PreviewHandlerOptions & WebRequestOptions): NestHandler {
   const handle = createPreviewHandler(options);
-  return async (req, res) => send(res, await handle(toWebRequest(req, null, options)));
+  return guard(async (req, res) => send(res, await handle(toWebRequest(req, null, options))));
 }
 
 /**
@@ -137,13 +156,15 @@ export function exponentialPreview(options: PreviewHandlerOptions & WebRequestOp
  */
 export function exponentialPreviewExit(options: { cookieName?: string; path?: string } & WebRequestOptions = {}): NestHandler {
   const handle = createPreviewExitHandler(options);
-  return async (req, res) => send(res, handle(toWebRequest(req, null, options)));
+  return guard(async (req, res) => send(res, handle(toWebRequest(req, null, options))));
 }
 
 /**
- * Tags the response of a controller with the purge tags of the answers it shows, in the header of your CDN (joined
- * with tags set before). With the preview cookie on the request, the response gets `Cache-Control: private,
- * no-store` and no tag header. Works with @Res({ passthrough: true }) too.
+ * Tags the response of a controller with the purge tags of the answers it shows, in the header of your CDN; call it
+ * once per query (tags are joined), after setting Cache-Control. With the preview cookie on the request, the response
+ * is made private (private, no-store, no tag or CDN cache header, Vary: Cookie); private, cookie-setting and non-2xx
+ * responses get no tags; tags that do not fit into one header give `no-store` (or `overflowCacheControl`). Works with
+ * @Res({ passthrough: true }) too.
  *
  *   @Get('*') async page(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
  *     const result = await client.execute(PAGE, { alias: req.path });
@@ -156,23 +177,19 @@ export function cacheTagHeaders(
   res: NestResponseLike,
   tags: Iterable<string>,
   cdn: CdnName = 'exponential',
-  options: Omit<CacheHeaderOptions, 'existing' | 'cacheControl'> = {},
-): Record<string, string> {
-  const read = (header: string): string | undefined => {
-    const value = res.getHeader?.(header);
-    return Array.isArray(value) ? value.join(',') : typeof value === 'string' ? value : undefined;
-  };
+  options: CacheTagOptions = {},
+): 'tagged' | 'private' | 'skipped' | 'overflow' {
   const cookie = req.headers['cookie'];
-  const change = cacheHeaderChange(tags, cdn, {
-    ...options,
-    cookieHeader: options.cookieHeader ?? (Array.isArray(cookie) ? cookie.join('; ') : cookie),
-    existing: read(tagHeaderName(cdn)),
-    cacheControl: read('Cache-Control'),
-  });
-  for (const header of change.remove) res.removeHeader?.(header);
-  for (const [header, value] of Object.entries(change.set)) {
-    if (isFastify(res)) res.header(header, value);
-    else res.setHeader(header, value);
-  }
-  return change.set;
+  const cookieHeader = options.cookieHeader ?? (Array.isArray(cookie) ? cookie.join('; ') : cookie);
+  return applyNodeCacheTags(
+    res,
+    {
+      get: (n) => res.getHeader(n),
+      set: (n, v) => void (isFastify(res) ? res.header(n, v) : res.setHeader(n, v)),
+      remove: (n) => void res.removeHeader(n),
+    },
+    tags,
+    cdn,
+    { ...options, status: res.statusCode ?? 200, preview: hasPreviewCookie(cookieHeader, options.previewCookie) },
+  );
 }

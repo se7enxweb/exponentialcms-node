@@ -26,8 +26,8 @@ content change then sends a signed POST. The route:
    `ez-all` for a whole cache clear) and answers 204.
 
 `invalidate` is where your cache goes: a CDN purge by tag (Cloudflare, Fastly, Akamai, Netlify), or your own tag
-index. An error thrown there is not swallowed: Express gets it through `next(error)`, NestJS logs it, and the sender
-retries the delivery.
+index. An error thrown there is not swallowed: Express gets it through `next(error)`; NestJS answers 500 and logs it
+(`logger`, default `console.error`) without throwing after the answer; the sender retries the delivery.
 
 ### Express: the order of middleware
 
@@ -38,7 +38,8 @@ app.post('/api/revalidate', exponentialWebhook({ secret, invalidate }));
 app.use(express.json());
 ```
 
-If the order cannot change, keep the raw bytes for that route (`express.raw({ type: '*/*' })`) or with a verify
+If the order cannot change, keep the raw bytes for that route (`express.raw({ type: '*/*' })`; not `express.text()`,
+which decodes them) or with a verify
 callback (`express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } })`). Without either, the route answers
 500 with a message that says so, never a verification of a serialized copy.
 
@@ -48,7 +49,9 @@ callback (`express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } })`
 content-type parsers and adds one that keeps any body as a Buffer (`parseAs: 'buffer'`, `bodyLimit`). Routes of your
 app outside the plugin keep Fastify's JSON parser. Route names: `webhook.route` (default `/revalidate`),
 `preview.route` (`/preview`), `previewExit.route` (`/preview/exit`, or `previewExit: false`); `prefix` puts them
-below a path.
+below a path. Register it as it is: wrapped in `fastify-plugin` it would lose its own context and change the parsers
+of the whole app. `preview.secure` and `preview.baseUrl` (or the plugin's `baseUrl`) set the `Secure` flag and the
+origin behind a proxy.
 
 ### Hono
 
@@ -94,13 +97,17 @@ const result = await client.execute(PAGE, { alias });
 cacheTagHeaders(res, result.cacheTags, 'cloudflare'); // Express; fastly: Surrogate-Key, akamai, netlify
 ```
 
-- Called several times in one request (Express, Fastify, NestJS), the tags are joined in one header. Hono's version
-  sets the header once: pass all tags in one call.
+- Called several times in one request, the tags are joined in one header (Hono: on `c.res.headers`, which Hono
+  carries into the response the route returns). Set Cache-Control before, never after.
 - `prefix` (`{ prefix: 'site_' }`) separates several sites in one CDN zone; use the same `tagPrefix` in the webhook.
-- A request with the preview cookie gets `Cache-Control: private, no-store` and no tag header.
-- A response that is already private or no-store is left alone.
+- A request with the preview cookie gets `Cache-Control: private, no-store`, no tag header, no CDN cache header
+  and `Vary: Cookie` (`makePrivate` of the client).
+- A response that is private or no-store gets no tags and loses its CDN cache headers; one that sets a cookie is made
+  private; a non-2xx response is not tagged.
 - Tags that do not fit into one header (about 16 KB) are not cut, since a purge would miss the page: the response gets
-  no tag header and `Cache-Control: public, max-age=60` (`fallbackMaxAge`).
+  no tag header, no CDN cache header and `Cache-Control: no-store`, for the rest of that response. Give
+  `overflowCacheControl: 'public, max-age=60'` only if a minute of stale content is acceptable.
+- Each helper returns what it did: `tagged`, `private`, `skipped` or `overflow`.
 
 ## The shared pieces
 

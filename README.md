@@ -117,9 +117,10 @@ On the Fastify platform the same controller works with `FastifyRequest` and `Fas
 | --- | --- |
 | `readRawBody(req, limitBytes?)` | the body as bytes, at most `limitBytes` (default 1 MB); `PayloadTooLargeError` (413) beyond |
 | `rawBodyOf(req, limitBytes?)` | `req.rawBody`, a body a parser kept raw, or the stream; `RawBodyUnavailableError` (500) for a parsed body |
-| `toWebRequest(req, rawBody?, options?)` | a Web Request of a Node request (`baseUrl`, `trustProxy`, `protocol`) |
-| `sendWebResponse(res, response)` | writes a Web Response to a Node response (every `Set-Cookie` kept) |
-| `cacheHeaderChange(tags, cdn, options?)` / `tagHeaderName(cdn)` | the cache headers of a page (shared by the adapters) |
+| `toWebRequest(req, rawBody?, options?)` | a Web Request of a Node request (`baseUrl`, `trustProxy`, `protocol`); CONNECT/TRACE throw `MethodNotAllowedError` (405) |
+| `sendWebResponse(res, response)` | writes a Web Response to a Node response (every `Set-Cookie` kept; throws when headers were sent) |
+| `applyNodeCacheTags(res, target, tags, cdn, options?)` / `hasPreviewCookie()` / `tagHeaderName(cdn)` | the cache rules of `applyCacheTags`/`makePrivate` (client) on Node responses |
+| `checkLimit(value, name)` | validates a byte limit when a handler is built (positive integer) |
 | `express`: `exponentialWebhook`, `exponentialPreview`, `exponentialPreviewExit`, `cacheTagHeaders(res, tags, cdn)` | Express handlers |
 | `fastify`: `exponentialFastify`, `cacheTagHeaders(request, reply, tags, cdn)` | the Fastify plugin |
 | `hono`: `exponentialWebhook`, `exponentialPreview`, `exponentialPreviewExit`, `cacheTagHeaders(c, tags, cdn)` | Hono handlers |
@@ -137,8 +138,16 @@ The handlers are built on `createWebhookReceiver`, `webhookResponse`, `createPre
   set `trust proxy` in Express, `trustProxy` in Fastify, or `protocol`/`baseUrl` behind a proxy that ends TLS), and
   the redirect goes to a path of this site only (`safeRedirectPath`).
 - **Drafts never reach a shared cache**: `cacheTagHeaders` gives a request with the preview cookie
-  `Cache-Control: private, no-store` and no tag header. Tags that do not fit into one header give a short max-age.
-- `toWebRequest` refuses a malformed `Host` header and never resolves a `//host` request path to another origin.
+  `Cache-Control: private, no-store`, no tag header, no CDN cache header (`CDN-Cache-Control`, `Surrogate-Control`
+  ...) and `Vary: Cookie`. Responses that set a cookie are made private; private and non-2xx responses get no tags.
+  Tags that do not fit into one header give `no-store` (opt in to public caching with `overflowCacheControl`).
+- **The Host header is trusted.** Without `baseUrl`, `toWebRequest` builds the origin from `Host` (only a well-formed
+  host; a malformed one becomes `localhost`) and never resolves a `//host` request path to another origin. The origin
+  decides the `Secure` flag of the preview cookie; behind a proxy that passes any `Host`, give `baseUrl`.
+- **Raw bodies in Express**: use `express.raw()` (or a verify callback that keeps `req.rawBody`) for the webhook
+  route. `express.text()` decodes the bytes, and a decoded body may no longer match the signature.
+- **Fastify**: register `exponentialFastify` as it is, never wrapped in `fastify-plugin`; wrapped, it would leave its
+  encapsulated context and remove the JSON parser of the whole app.
 
 See [docs/guide.md](docs/guide.md) for the longer how-to.
 
