@@ -1,0 +1,127 @@
+{
+  "name": "@exponentialcms/node",
+  "version": "1.0.0",
+  "description": "Node server integration for the Exponential CMS: the webhook route that drops cached pages on content changes, draft previews and CDN cache tags for Express, Fastify, Hono and NestJS, on shared raw-body and Web Request helpers.",
+  "keywords": [
+    "exponential",
+    "exponential-cms",
+    "express",
+    "fastify",
+    "hono",
+    "nestjs",
+    "webhook",
+    "headless",
+    "typescript"
+  ],
+  "homepage": "https://github.com/se7enxweb/exponentialcms-node#readme",
+  "bugs": "https://github.com/se7enxweb/exponentialcms-node/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/se7enxweb/exponentialcms-node.git"
+  },
+  "license": "GPL-2.0-or-later",
+  "author": "Exponential Foundation and 7x <info@se7enx.com>",
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./express": {
+      "import": {
+        "types": "./dist/esm/express.d.ts",
+        "default": "./dist/esm/express.js"
+      },
+      "require": {
+        "types": "./dist/cjs/express.d.ts",
+        "default": "./dist/cjs/express.js"
+      }
+    },
+    "./fastify": {
+      "import": {
+        "types": "./dist/esm/fastify.d.ts",
+        "default": "./dist/esm/fastify.js"
+      },
+      "require": {
+        "types": "./dist/cjs/fastify.d.ts",
+        "default": "./dist/cjs/fastify.js"
+      }
+    },
+    "./hono": {
+      "import": {
+        "types": "./dist/esm/hono.d.ts",
+        "default": "./dist/esm/hono.js"
+      },
+      "require": {
+        "types": "./dist/cjs/hono.d.ts",
+        "default": "./dist/cjs/hono.js"
+      }
+    },
+    "./nestjs": {
+      "import": {
+        "types": "./dist/esm/nestjs.d.ts",
+        "default": "./dist/esm/nestjs.js"
+      },
+      "require": {
+        "types": "./dist/cjs/nestjs.d.ts",
+        "default": "./dist/cjs/nestjs.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "express": ["./dist/cjs/express.d.ts"],
+      "fastify": ["./dist/cjs/fastify.d.ts"],
+      "hono": ["./dist/cjs/hono.d.ts"],
+      "nestjs": ["./dist/cjs/nestjs.d.ts"]
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/clean.mjs dist && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/cjs-package.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "pretest": "node scripts/clean.mjs build-test && tsc -p tsconfig.test.json",
+    "test": "node scripts/run-tests.mjs build-test/test",
+    "check:cjs": "node scripts/check-cjs.mjs",
+    "prepare": "npm run build",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "@exponentialcms/client": "^1.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@exponentialcms/client": "github:se7enxweb/exponentialcms-client#95b848d09f22537d5807a0f4d0eadeb5e4b1cb5c",
+    "@types/express": "^5.0.0",
+    "@types/node": "^20.19.43",
+    "eslint": "^10.16.0",
+    "hono": "^4.6.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0"
+  }
+}
