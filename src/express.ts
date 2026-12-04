@@ -38,10 +38,33 @@ import {
 } from './node.js';
 import { applyNodeCacheTags, hasPreviewCookie, type CacheTagOptions } from './tags.js';
 
-/** What the handlers read of an Express request. */
+/**
+ * What the Express handlers read of a request (an Express 4 or 5 request fits).
+ *
+ * @example
+ * ```ts
+ * import type { Request } from 'express';
+ * import type { ExpressRequestLike } from '@exponentialcms/node/express';
+ *
+ * declare const req: Request;
+ * const like: ExpressRequestLike = req;
+ * ```
+ */
 export type ExpressRequestLike = ParsedRequestLike;
 
-/** What the handlers write to of an Express response. */
+/**
+ * What the Express handlers write to (an Express 4 or 5 response fits): a Node response with `getHeader`,
+ * `removeHeader`, and `req` for the request's cookies.
+ *
+ * @example
+ * ```ts
+ * import type { Response } from 'express';
+ * import type { ExpressResponseLike } from '@exponentialcms/node/express';
+ *
+ * declare const res: Response;
+ * const like: ExpressResponseLike = res;
+ * ```
+ */
 export interface ExpressResponseLike extends ServerResponseLike {
   getHeader(name: string): unknown;
   removeHeader(name: string): unknown;
@@ -49,11 +72,52 @@ export interface ExpressResponseLike extends ServerResponseLike {
   req?: { headers: Record<string, string | string[] | undefined> } | undefined;
 }
 
+/**
+ * Express's `next` function: the handlers pass errors they cannot answer themselves to it.
+ *
+ * @example
+ * ```ts
+ * import type { NextLike } from '@exponentialcms/node/express';
+ *
+ * const next: NextLike = (error) => {
+ *   if (error) console.error('passed to the error middleware', error);
+ * };
+ * ```
+ */
 export type NextLike = (error?: unknown) => void;
 
-/** An Express handler: (req, res, next). */
+/**
+ * An Express handler, `(req, res, next) => Promise<void>`, as every Express function of this package returns it.
+ * Express 5 awaits it; on Express 4 errors go to `next` explicitly.
+ *
+ * @example
+ * ```ts
+ * import express from 'express';
+ * import { exponentialPreviewExit, type ExpressHandler } from '@exponentialcms/node/express';
+ *
+ * const exit: ExpressHandler = exponentialPreviewExit();
+ * express().get('/api/preview/exit', exit);
+ * ```
+ */
 export type ExpressHandler = (req: ExpressRequestLike, res: ExpressResponseLike, next?: NextLike) => Promise<void>;
 
+/**
+ * The options of the Express {@link exponentialWebhook}: every option of `createWebhookReceiver()` of
+ * `@exponentialcms/client` (`secret`, `invalidate`, `tagPrefix`, `onEvent`, `toleranceSeconds`,
+ * `rememberDeliveries`), every {@link WebRequestOptions}, and `limitBytes` (default 1 MiB; 413 beyond).
+ *
+ * @example
+ * ```ts
+ * import type { ExpressWebhookOptions } from '@exponentialcms/node/express';
+ *
+ * const options: ExpressWebhookOptions = {
+ *   secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? 'set-me',
+ *   invalidate: (tags) => cdn.purgeTags(tags),
+ *   limitBytes: 64 * 1024,
+ *   baseUrl: 'https://www.example.com',
+ * };
+ * ```
+ */
 export interface ExpressWebhookOptions extends WebhookReceiverOptions, WebRequestOptions {
   /** The largest body read (default 1 MB, a positive integer); a larger one answers 413. */
   limitBytes?: number;
@@ -78,13 +142,28 @@ function fail(res: ServerResponseLike, next: NextLike | undefined, error: unknow
 }
 
 /**
- * The POST route of Exponential's webhooks. It reads the body raw (or takes the raw bytes a parser kept:
- * express.raw(), or a verify callback's req.rawBody), checks the signature over those exact bytes and hands the cache
- * tags of the event to `invalidate`. A body that express.json() already parsed, without its raw bytes, answers 500
- * with the reason instead of verifying a serialized copy. A body above `limitBytes` answers 413. An error of
- * `invalidate` goes to next(error).
+ * The Express `POST` route of Exponential's webhooks. It takes the raw bytes a parser kept (`express.raw()`, a verify
+ * callback's `req.rawBody`) or reads the stream itself, verifies the signature over exactly those bytes, and hands the
+ * cache tags of the event to `invalidate`. Answers: 204 handled, 200 duplicate, 401 bad signature, 400 not an event,
+ * 405 (with `Allow: POST`) for another method, 413 above `limitBytes`, 500 with the reason when `express.json()` parsed
+ * the body before without keeping its bytes. An error of `invalidate` goes to `next(error)`.
  *
- *   app.post('/api/revalidate', exponentialWebhook({ secret, invalidate: (tags) => cdn.purgeTags(tags) }));
+ * @param options - See {@link ExpressWebhookOptions}.
+ * @throws TypeError at once for an empty secret or an invalid `limitBytes`.
+ *
+ * @example
+ * ```ts
+ * import express from 'express';
+ * import { exponentialWebhook } from '@exponentialcms/node/express';
+ *
+ * const app = express();
+ * // before express.json(): the signature is computed over the raw bytes
+ * app.post('/api/revalidate', exponentialWebhook({
+ *   secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? 'set-me',
+ *   invalidate: (tags) => cdn.purgeTags(tags),
+ * }));
+ * app.use(express.json());
+ * ```
  */
 export function exponentialWebhook(options: ExpressWebhookOptions): ExpressHandler {
   const limit = checkLimit(options.limitBytes);
@@ -111,11 +190,23 @@ export function exponentialWebhook(options: ExpressWebhookOptions): ExpressHandl
 }
 
 /**
- * The GET route of draft previews: /api/preview?token=<preview token>&to=/path. It checks the token with the site,
- * keeps it in an HttpOnly cookie (Secure on https: `secure`, Express's trust proxy, or `baseUrl`) and redirects to a
- * path of this site only; every answer is no-store.
+ * The Express `GET` route of draft previews: `/api/preview?token=<preview token>&to=/path`. It checks the token with
+ * the site, keeps it in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` on https: `secure: true`, Express's
+ * `trust proxy`, or `baseUrl`), and redirects (307) to a path of this site only. 400 without a token, 401 for a
+ * refused token, 503 when the site cannot be asked; every answer is `no-store`.
  *
- *   app.get('/api/preview', exponentialPreview({ client }));
+ * @param options - `PreviewHandlerOptions` of the client (`client`, `maxAgeSeconds`, `cookieName`, `secure`, `path`)
+ * and {@link WebRequestOptions}.
+ *
+ * @example
+ * ```ts
+ * import express from 'express';
+ * import { exponentialPreview } from '@exponentialcms/node/express';
+ *
+ * const app = express();
+ * app.set('trust proxy', 1); // behind one proxy that ends TLS: req.protocol is https
+ * app.get('/api/preview', exponentialPreview({ client }));
+ * ```
  */
 export function exponentialPreview(options: PreviewHandlerOptions & WebRequestOptions): ExpressHandler {
   const handle = createPreviewHandler(options);
@@ -129,9 +220,18 @@ export function exponentialPreview(options: PreviewHandlerOptions & WebRequestOp
 }
 
 /**
- * The GET route that ends a preview: drops the cookie and redirects to a path of this site.
+ * The Express `GET` route that ends a preview: drops the cookie and redirects (307) to `?to=`, a path of this site
+ * only.
  *
- *   app.get('/api/preview/exit', exponentialPreviewExit());
+ * @param options - `cookieName` and `path` as given to {@link exponentialPreview}, and {@link WebRequestOptions}.
+ *
+ * @example
+ * ```ts
+ * import express from 'express';
+ * import { exponentialPreviewExit } from '@exponentialcms/node/express';
+ *
+ * express().get('/api/preview/exit', exponentialPreviewExit());
+ * ```
  */
 export function exponentialPreviewExit(options: { cookieName?: string; path?: string } & WebRequestOptions = {}): ExpressHandler {
   const handle = createPreviewExitHandler(options);
@@ -145,15 +245,30 @@ export function exponentialPreviewExit(options: { cookieName?: string; path?: st
 }
 
 /**
- * Tags an Express response with the purge tags of the answers the page shows, in the header of your CDN; call it
- * once per query (the tags are joined), after setting Cache-Control. With the preview cookie on the request (res.req)
- * the response is made private (private, no-store, no tag or CDN cache header, Vary: Cookie). A private response, a
- * response that sets a cookie and a non-2xx response get no tags; tags that do not fit into one header give
- * `no-store` (or `overflowCacheControl`). Returns what was done.
+ * Tags an Express response with the purge tags of the answers the page shows, in the header of your CDN. Call it once
+ * per query (tags are joined), after setting `Cache-Control` and the status. With the preview cookie on the request
+ * (`res.req`) the response is made private; private, cookie-setting and non-2xx responses get no tags; tags that do not
+ * fit one header give `no-store` (or `overflowCacheControl`).
  *
- *   const result = await client.execute(PAGE, { alias });
+ * @param res - The Express response.
+ * @param tags - `ClientResult.cacheTags` of one query.
+ * @param cdn - Default `exponential`.
+ * @param options - See {@link CacheTagOptions}.
+ * @returns `tagged`, `private`, `skipped` or `overflow`.
+ *
+ * @example
+ * ```ts
+ * import express from 'express';
+ * import { cacheTagHeaders } from '@exponentialcms/node/express';
+ *
+ * const app = express();
+ * app.get('/{*splat}', async (req, res) => {
+ *   res.set('Cache-Control', 'public, s-maxage=300');
+ *   const result = await client.execute(PAGE, { alias: req.path.slice(1) });
  *   cacheTagHeaders(res, result.cacheTags, 'cloudflare');
- *   res.render('page', result.data);
+ *   res.send(render(result.data));
+ * });
+ * ```
  */
 export function cacheTagHeaders(
   res: ExpressResponseLike,

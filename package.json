@@ -80,10 +80,18 @@
   },
   "typesVersions": {
     "*": {
-      "express": ["./dist/cjs/express.d.ts"],
-      "fastify": ["./dist/cjs/fastify.d.ts"],
-      "hono": ["./dist/cjs/hono.d.ts"],
-      "nestjs": ["./dist/cjs/nestjs.d.ts"]
+      "express": [
+        "./dist/cjs/express.d.ts"
+      ],
+      "fastify": [
+        "./dist/cjs/fastify.d.ts"
+      ],
+      "hono": [
+        "./dist/cjs/hono.d.ts"
+      ],
+      "nestjs": [
+        "./dist/cjs/nestjs.d.ts"
+      ]
     }
   },
   "files": [
@@ -106,7 +114,10 @@
     "test": "node scripts/run-tests.mjs build-test/test",
     "check:cjs": "node scripts/check-cjs.mjs",
     "prepare": "npm run build",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "docs:api": "node scripts/api-docs.mjs",
+    "docs:check": "node scripts/api-docs.mjs --check && node scripts/clean.mjs build-docs && node scripts/check-doc-blocks.mjs",
+    "examples": "node scripts/clean.mjs build-examples && tsc -p tsconfig.examples.json && node scripts/run-examples.mjs"
   },
   "peerDependencies": {
     "@exponentialcms/client": "^1.0.0"
@@ -120,6 +131,8 @@
     "@types/express": "^5.0.0",
     "@types/node": "^20.19.43",
     "eslint": "^10.16.0",
+    "express": "^5.3.0",
+    "fastify": "^5.12.8",
     "hono": "^4.6.0",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.74.0"

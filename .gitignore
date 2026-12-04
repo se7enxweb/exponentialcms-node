@@ -4,3 +4,5 @@ build-test/
 coverage/
 *.tgz
 .env
+build-docs/
+build-examples/

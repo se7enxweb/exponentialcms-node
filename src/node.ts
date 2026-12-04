@@ -7,7 +7,18 @@
  * response objects of Express, Fastify (request.raw, reply.raw) and NestJS. Nothing of a framework is imported.
  */
 
-/** What the helpers read of a Node request (node:http IncomingMessage, an Express or NestJS request). */
+/**
+ * What the helpers read of a Node request: a `node:http` `IncomingMessage`, an Express request, a NestJS request, or
+ * the `raw` of a Fastify request all fit. The type is structural; nothing of a framework is imported.
+ *
+ * @example
+ * ```ts
+ * import { toWebRequest, type IncomingMessageLike } from '@exponentialcms/node';
+ *
+ * const req: IncomingMessageLike = { method: 'GET', url: '/api/preview?token=t', headers: { host: 'www.example.com' } };
+ * toWebRequest(req).url; // 'http://www.example.com/api/preview?token=t'
+ * ```
+ */
 export interface IncomingMessageLike {
   method?: string | undefined;
   url?: string | undefined;
@@ -20,10 +31,36 @@ export interface IncomingMessageLike {
   socket?: unknown;
 }
 
-/** A request whose body can be read as a stream (node:http IncomingMessage). */
+/**
+ * A request whose body can be read as a stream (a `node:http` `IncomingMessage`): what {@link readRawBody} takes.
+ *
+ * @example
+ * ```ts
+ * import { createServer } from 'node:http';
+ * import { readRawBody, type ReadableRequestLike } from '@exponentialcms/node';
+ *
+ * createServer(async (req, res) => {
+ *   const readable: ReadableRequestLike = req;
+ *   const body = await readRawBody(readable);
+ *   res.end(`${body.byteLength} bytes`);
+ * });
+ * ```
+ */
 export interface ReadableRequestLike extends IncomingMessageLike, AsyncIterable<Uint8Array | string> {}
 
-/** What the helpers write to (node:http ServerResponse, an Express response). */
+/**
+ * What the helpers write to: a `node:http` `ServerResponse` or an Express response (`statusCode`, `setHeader`, `end`,
+ * `headersSent`).
+ *
+ * @example
+ * ```ts
+ * import { sendWebResponse, type ServerResponseLike } from '@exponentialcms/node';
+ *
+ * async function answer(res: ServerResponseLike): Promise<void> {
+ *   await sendWebResponse(res, new Response('ok', { headers: { 'Content-Type': 'text/plain' } }));
+ * }
+ * ```
+ */
 export interface ServerResponseLike {
   statusCode: number;
   setHeader(name: string, value: string | string[]): unknown;
@@ -31,6 +68,21 @@ export interface ServerResponseLike {
   headersSent?: boolean;
 }
 
+/**
+ * How {@link toWebRequest} finds the origin of the Web Request: `baseUrl` (the origin visitors see), or the `Host`
+ * header with the protocol of `protocol`, the framework, `X-Forwarded-Proto` (only with `trustProxy`) or the socket.
+ * Every adapter accepts these options. The origin decides the `Secure` flag of the preview cookie.
+ *
+ * @example
+ * ```ts
+ * import type { WebRequestOptions } from '@exponentialcms/node';
+ *
+ * // behind a proxy that ends TLS and passes any Host header: name the origin
+ * const behindProxy: WebRequestOptions = { baseUrl: 'https://www.example.com' };
+ * // behind a proxy you control that sets X-Forwarded-Proto
+ * const trusted: WebRequestOptions = { trustProxy: true };
+ * ```
+ */
 export interface WebRequestOptions {
   /**
    * The origin of the site as the visitor sees it (https://www.example.com). Without it, the origin is read from the
@@ -43,7 +95,26 @@ export interface WebRequestOptions {
   protocol?: string;
 }
 
-/** A body above the limit: answer 413. */
+/**
+ * A request body above the limit (`status` 413, `limitBytes`). Thrown by {@link readRawBody} and {@link rawBodyOf};
+ * the adapters answer 413 themselves.
+ *
+ * @example
+ * ```ts
+ * import { createServer } from 'node:http';
+ * import { PayloadTooLargeError, readRawBody } from '@exponentialcms/node';
+ *
+ * createServer(async (req, res) => {
+ *   try {
+ *     await readRawBody(req, 64 * 1024);
+ *     res.end('ok');
+ *   } catch (error) {
+ *     res.statusCode = error instanceof PayloadTooLargeError ? error.status : 500;
+ *     res.end();
+ *   }
+ * });
+ * ```
+ */
 export class PayloadTooLargeError extends RangeError {
   readonly status = 413;
   constructor(readonly limitBytes: number) {
@@ -52,7 +123,24 @@ export class PayloadTooLargeError extends RangeError {
   }
 }
 
-/** The body was parsed by a body parser before this route, and its raw bytes were not kept: answer 500. */
+/**
+ * The body was parsed by a body parser before this route (`express.json()`, Nest without `rawBody: true`) and its raw
+ * bytes were not kept (`status` 500). A serialized copy of parsed JSON is not the body that was signed, so the
+ * webhook cannot be verified; the message says how to fix the set-up.
+ *
+ * @example
+ * ```ts
+ * import type { IncomingMessage } from 'node:http';
+ * import { RawBodyUnavailableError, rawBodyOf } from '@exponentialcms/node';
+ *
+ * declare const req: IncomingMessage & { body?: unknown; _body?: boolean };
+ * try {
+ *   await rawBodyOf(req);
+ * } catch (error) {
+ *   if (error instanceof RawBodyUnavailableError) console.error(error.message); // mount the route before express.json() ...
+ * }
+ * ```
+ */
 export class RawBodyUnavailableError extends Error {
   readonly status = 500;
   constructor(message: string) {
@@ -61,7 +149,21 @@ export class RawBodyUnavailableError extends Error {
   }
 }
 
-/** The method of the request cannot become a Web Request (CONNECT, TRACE, TRACK): answer 405. */
+/**
+ * The method cannot become a Web Request (`CONNECT`, `TRACE`, `TRACK`): `status` 405, `method`. Thrown by
+ * {@link toWebRequest}; the adapters answer 405 with an `Allow` header.
+ *
+ * @example
+ * ```ts
+ * import { MethodNotAllowedError, toWebRequest } from '@exponentialcms/node';
+ *
+ * try {
+ *   toWebRequest({ method: 'TRACE', url: '/', headers: { host: 'www.example.com' } });
+ * } catch (error) {
+ *   if (error instanceof MethodNotAllowedError) console.log(error.status, error.method); // 405 'TRACE'
+ * }
+ * ```
+ */
 export class MethodNotAllowedError extends Error {
   readonly status = 405;
   constructor(readonly method: string) {
@@ -70,14 +172,36 @@ export class MethodNotAllowedError extends Error {
   }
 }
 
-/** The default limit of a webhook body: 1 MB. */
+/**
+ * The default limit of a webhook body: 1 048 576 bytes (1 MiB). Exponential's webhook bodies are a few hundred bytes.
+ *
+ * @example
+ * ```ts
+ * import { DEFAULT_BODY_LIMIT, readRawBody } from '@exponentialcms/node';
+ * import type { IncomingMessage } from 'node:http';
+ *
+ * declare const req: IncomingMessage;
+ * await readRawBody(req, DEFAULT_BODY_LIMIT / 4); // 256 KiB
+ * ```
+ */
 export const DEFAULT_BODY_LIMIT = 1_048_576;
 
 /**
- * Checks a byte limit option when a handler is built (a positive integer; NaN, 0, negatives and fractions throw), so a
- * typo fails at start-up and not on the first request.
+ * Checks a byte limit option when a handler is built: a positive integer, or `undefined` for the default
+ * (1 MiB). `NaN`, `0`, negatives and fractions throw `TypeError`, so a typo fails at start-up, not on the first request.
  *
- *   const limit = checkLimit(options.limitBytes, 'limitBytes');
+ * @param value - The option's value.
+ * @param name - The option's name, for the message (default `limitBytes`).
+ * @returns The limit.
+ *
+ * @example
+ * ```ts
+ * import { checkLimit } from '@exponentialcms/node';
+ *
+ * checkLimit(undefined);            // 1048576
+ * checkLimit(65_536);               // 65536
+ * // checkLimit(0, 'bodyLimit');    // TypeError: bodyLimit is a positive integer number of bytes
+ * ```
  */
 export function checkLimit(value: number | undefined, name = 'limitBytes'): number {
   const out = value ?? DEFAULT_BODY_LIMIT;
@@ -96,11 +220,24 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
 }
 
 /**
- * Reads the body of a request as raw bytes, up to `limitBytes` (default 1 MB); beyond it, throws
- * PayloadTooLargeError (status 413) without reading the rest.
+ * Reads the body of a request stream as raw bytes, at most `limitBytes` (default 1 MiB). A declared
+ * `Content-Length` above the limit throws {@link PayloadTooLargeError} before reading; a stream that passes the limit
+ * throws as soon as it does, without reading the rest. String chunks are encoded as UTF-8.
  *
- *   const body = await readRawBody(req);            // Uint8Array
+ * @param req - The request stream.
+ * @param limitBytes - A positive integer.
+ *
+ * @example
+ * ```ts
+ * import { createServer } from 'node:http';
+ * import { readRawBody, toWebRequest } from '@exponentialcms/node';
+ *
+ * createServer(async (req, res) => {
+ *   const body = await readRawBody(req);   // Uint8Array
  *   const request = toWebRequest(req, body);
+ *   res.end(`${request.method} with ${body.byteLength} bytes`);
+ * });
+ * ```
  */
 export async function readRawBody(req: ReadableRequestLike, limitBytes: number = DEFAULT_BODY_LIMIT): Promise<Uint8Array> {
   checkLimit(limitBytes);
@@ -130,7 +267,19 @@ export async function readRawBody(req: ReadableRequestLike, limitBytes: number =
   return out;
 }
 
-/** What rawBodyOf() reads of a request that may have passed a body parser (Express, NestJS). */
+/**
+ * What {@link rawBodyOf} reads of a request that may have passed a body parser: `rawBody` (NestJS with
+ * `rawBody: true`, or a parser's `verify` callback), `body` (bytes of `express.raw()`, text of `express.text()`),
+ * `_body` and `readableEnded` (a consumed stream), and the stream itself.
+ *
+ * @example
+ * ```ts
+ * import { rawBodyOf, type ParsedRequestLike } from '@exponentialcms/node';
+ *
+ * const kept: ParsedRequestLike = { headers: {}, rawBody: new TextEncoder().encode('{"a":1}') };
+ * await rawBodyOf(kept); // the kept bytes
+ * ```
+ */
 export interface ParsedRequestLike extends IncomingMessageLike {
   /** The raw body kept by NestJS (rawBody: true) or by a verify callback of a body parser. */
   rawBody?: unknown;
@@ -144,12 +293,25 @@ export interface ParsedRequestLike extends IncomingMessageLike {
 }
 
 /**
- * The raw body of a request, wherever it is: `req.rawBody` (NestJS with rawBody: true), a body that a parser kept raw
- * (express.raw(): bytes, express.text(): text), or else the stream itself (read up to `limitBytes`). A body that was
- * parsed as JSON without keeping its bytes throws RawBodyUnavailableError: a serialized copy of a parsed object is
- * not the body that was signed.
+ * The raw body of a request, wherever it is: `req.rawBody` (NestJS with `rawBody: true`), a body a parser kept raw
+ * (`express.raw()` bytes, `express.text()` text), or else the stream itself (read up to `limitBytes`). A body that was
+ * parsed as JSON without keeping its bytes throws {@link RawBodyUnavailableError}; a body above the limit throws
+ * {@link PayloadTooLargeError}.
  *
- *   const body = await rawBodyOf(req);
+ * @param req - The request.
+ * @param limitBytes - A positive integer (default 1 MiB).
+ *
+ * @example
+ * ```ts
+ * import express from 'express';
+ * import { rawBodyOf } from '@exponentialcms/node';
+ *
+ * const app = express();
+ * app.post('/hook', express.raw({ type: '*' + '/' + '*' }), async (req, res) => {
+ *   const body = await rawBodyOf(req); // the Buffer express.raw() kept
+ *   res.send(`${typeof body === 'string' ? body.length : body.byteLength} bytes`);
+ * });
+ * ```
  */
 export async function rawBodyOf(req: ParsedRequestLike, limitBytes: number = DEFAULT_BODY_LIMIT): Promise<Uint8Array | string> {
   checkLimit(limitBytes);
@@ -172,12 +334,28 @@ export async function rawBodyOf(req: ParsedRequestLike, limitBytes: number = DEF
 }
 
 /**
- * A Web Request of a Node request, for the handlers of @exponentialcms/client. Give the raw body (readRawBody,
- * rawBodyOf) for a POST; a GET or HEAD never carries one. CONNECT, TRACE and TRACK throw MethodNotAllowedError (405).
- * Without baseUrl, the Host header is trusted (only a well-formed host is used): behind a proxy that passes any Host,
- * give baseUrl.
+ * A Web Request of a Node request, for the handlers of `@exponentialcms/client`. Pass the raw body for a `POST`; a
+ * `GET` or `HEAD` never carries one. The origin is `options.baseUrl`, or the `Host` header (only a well-formed host,
+ * else `localhost`) with the protocol of `options.protocol`, the framework, `X-Forwarded-Proto` (with `trustProxy`)
+ * or the socket. A path is concatenated, never resolved, so `//evil.example/x` stays a path of this origin; an
+ * absolute-form target keeps only its path and query. Headers a Web Request cannot carry are left out.
  *
- *   const request = toWebRequest(req, await readRawBody(req), { baseUrl: 'https://www.example.com' });
+ * @param req - The Node request.
+ * @param rawBody - The raw body (bytes or text), or `null`.
+ * @param options - See {@link WebRequestOptions}.
+ * @throws MethodNotAllowedError for `CONNECT`, `TRACE`, `TRACK`.
+ *
+ * @example
+ * ```ts
+ * import { createServer } from 'node:http';
+ * import { createPreviewHandler } from '@exponentialcms/client';
+ * import { sendWebResponse, toWebRequest } from '@exponentialcms/node';
+ *
+ * const preview = createPreviewHandler({ client });
+ * createServer(async (req, res) => {
+ *   await sendWebResponse(res, await preview(toWebRequest(req, null, { baseUrl: 'https://www.example.com' })));
+ * });
+ * ```
  */
 export function toWebRequest(req: IncomingMessageLike, rawBody?: Uint8Array | string | null, options: WebRequestOptions = {}): Request {
   const method = (req.method ?? 'GET').toUpperCase();
@@ -234,10 +412,24 @@ export function toWebRequest(req: IncomingMessageLike, rawBody?: Uint8Array | st
 }
 
 /**
- * Writes a Web Response to a Node response: status, headers (every Set-Cookie on its own) and body. Throws when the
- * response was sent already (headersSent).
+ * Writes a Web Response to a Node response: the status, every header (each `Set-Cookie` on its own), and the body.
+ * Throws when the response was already sent (`headersSent`).
  *
- *   await sendWebResponse(res, await handler(toWebRequest(req)));
+ * @param res - The Node response.
+ * @param response - The Web Response.
+ *
+ * @example
+ * ```ts
+ * import { createServer } from 'node:http';
+ * import { sendWebResponse } from '@exponentialcms/node';
+ *
+ * createServer(async (_req, res) => {
+ *   const headers = new Headers({ 'Content-Type': 'text/plain' });
+ *   headers.append('Set-Cookie', 'a=1; Path=/');
+ *   headers.append('Set-Cookie', 'b=2; Path=/');
+ *   await sendWebResponse(res, new Response('two cookies', { headers }));
+ * });
+ * ```
  */
 export async function sendWebResponse(res: ServerResponseLike, response: Response): Promise<void> {
   if (res.headersSent) {

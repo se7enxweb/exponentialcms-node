@@ -15,6 +15,20 @@ import {
   type CdnName,
 } from '@exponentialcms/client';
 
+/**
+ * The options of every `cacheTagHeaders()` of the adapters and of {@link applyNodeCacheTags}.
+ *
+ * @example
+ * ```ts
+ * import type { CacheTagOptions } from '@exponentialcms/node';
+ *
+ * const options: CacheTagOptions = {
+ *   prefix: 'blog-',                         // several sites in one CDN zone
+ *   previewCookie: '__Host-exp_preview',     // the preview cookie's name, when you changed it
+ *   overflowCacheControl: 'public, max-age=60',
+ * };
+ * ```
+ */
 export interface CacheTagOptions {
   /** Put in front of every tag (several sites in one CDN zone; letters, digits, _ . and - only). */
   prefix?: string;
@@ -29,7 +43,20 @@ export interface CacheTagOptions {
   overflowCacheControl?: string;
 }
 
-/** A response whose headers are read and written one by one (a Node response, a Fastify reply). */
+/**
+ * A response whose headers are read and written one by one (a Node response, a Fastify reply), as
+ * {@link applyNodeCacheTags} needs it.
+ *
+ * @example
+ * ```ts
+ * import type { ServerResponse } from 'node:http';
+ * import type { HeaderTarget } from '@exponentialcms/node';
+ *
+ * function targetOf(res: ServerResponse): HeaderTarget {
+ *   return { get: (n) => res.getHeader(n), set: (n, v) => void res.setHeader(n, v), remove: (n) => res.removeHeader(n) };
+ * }
+ * ```
+ */
 export interface HeaderTarget {
   get(name: string): unknown;
   set(name: string, value: string): void;
@@ -42,23 +69,71 @@ const RELEVANT = ['Cache-Control', 'Vary', 'Set-Cookie', ...CDN_CACHE_CONTROL_HE
 /** Responses whose tags overflowed: they stay untagged for the rest of the answer. */
 const overflowed = new WeakMap<object, string>();
 
-/** The name of the tag header of a CDN (Cache-Tag, Surrogate-Key, ...). */
+/**
+ * The name of the tag header of a CDN: `Cache-Tag` (cloudflare), `Surrogate-Key` (fastly), `Netlify-Cache-Tag`,
+ * `Edge-Cache-Tag` (akamai), `X-Exponential-Cache-Tags` (exponential).
+ *
+ * @param cdn - The CDN.
+ *
+ * @example
+ * ```ts
+ * import { tagHeaderName } from '@exponentialcms/node';
+ *
+ * tagHeaderName('fastly');     // 'Surrogate-Key'
+ * tagHeaderName('cloudflare'); // 'Cache-Tag'
+ * ```
+ */
 export function tagHeaderName(cdn: CdnName): string {
   return Object.keys(cdnCacheTagHeaders(['ez-all'], cdn))[0] ?? 'X-Exponential-Cache-Tags';
 }
 
-/** True when the Cookie header carries the preview cookie. */
+/**
+ * True when a `Cookie` header carries the preview cookie (default `exp_preview`). Every `cacheTagHeaders()` uses it
+ * to make preview answers private.
+ *
+ * @param cookieHeader - The `Cookie` header.
+ * @param previewCookie - The cookie's name.
+ *
+ * @example
+ * ```ts
+ * import { hasPreviewCookie } from '@exponentialcms/node';
+ *
+ * hasPreviewCookie('theme=dark; exp_preview=exp1.abc'); // true
+ * hasPreviewCookie('theme=dark');                        // false
+ * ```
+ */
 export function hasPreviewCookie(cookieHeader: string | null | undefined, previewCookie = PREVIEW_COOKIE): boolean {
   return readCookie(cookieHeader, previewCookie) !== undefined;
 }
 
 /**
- * Applies the cache rules to a response that is not a Web Headers object: a preview is made private (makePrivate),
- * otherwise the tags are merged with applyCacheTags (private answers and answers with Set-Cookie stay untagged,
- * non-2xx answers are skipped, an overflow sets overflowCacheControl and is remembered for this response). `key` is
- * the response object. Returns what applyCacheTags returned.
+ * The cache rules of `applyCacheTags()` and `makePrivate()` of `@exponentialcms/client`, for responses that are not a
+ * Web `Headers` object. With `preview: true` the answer is made private (`private, no-store`, no tag or CDN cache
+ * header, `Vary: Cookie`); otherwise the tags are merged into the CDN's tag header: private answers and answers that set
+ * a cookie stay untagged, non-2xx answers are skipped, an overflow sets `overflowCacheControl` (default `no-store`) and
+ * is remembered for that response (`key`). `Set-Cookie` is never rewritten. The adapters' `cacheTagHeaders()` are
+ * built on it; use it for a framework of your own.
  *
- *   applyNodeCacheTags(res, target, result.cacheTags, 'cloudflare', { status: res.statusCode, preview: false });
+ * @param key - The response object (identity for the overflow memory).
+ * @param target - Reads and writes its headers.
+ * @param tags - The cache tags of one query.
+ * @param cdn - The CDN.
+ * @param options - {@link CacheTagOptions} plus `status` and `preview`.
+ * @returns `tagged`, `private`, `skipped` or `overflow`.
+ *
+ * @example
+ * ```ts
+ * import { createServer } from 'node:http';
+ * import { applyNodeCacheTags, hasPreviewCookie } from '@exponentialcms/node';
+ *
+ * createServer(async (req, res) => {
+ *   res.setHeader('Cache-Control', 'public, s-maxage=300');
+ *   const result = await client.execute(PAGE, { alias: req.url ?? '/' });
+ *   applyNodeCacheTags(res, { get: (n) => res.getHeader(n), set: (n, v) => void res.setHeader(n, v), remove: (n) => res.removeHeader(n) },
+ *     result.cacheTags, 'cloudflare', { status: res.statusCode, preview: hasPreviewCookie(req.headers.cookie) });
+ *   res.end(render(result.data));
+ * });
+ * ```
  */
 export function applyNodeCacheTags(
   key: object,

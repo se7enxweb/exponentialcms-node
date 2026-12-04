@@ -27,24 +27,78 @@ import {
 import { checkLimit } from './node.js';
 import { hasPreviewCookie, type CacheTagOptions } from './tags.js';
 
-/** What the handlers read of a Hono Context. */
+/**
+ * What the Hono handlers read of a context: `c.req.raw`, the Web Request.
+ *
+ * @example
+ * ```ts
+ * import type { HonoContextLike } from '@exponentialcms/node/hono';
+ *
+ * const context: HonoContextLike = { req: { raw: new Request('https://www.example.com/api/preview?token=t') } };
+ * ```
+ */
 export interface HonoContextLike {
   req: { raw: Request };
 }
 
-/** What cacheTagHeaders() uses of a Hono Context: the response headers so far (c.res). */
+/**
+ * What `cacheTagHeaders()` uses of a Hono context: the request and `c.res`, the response headers so far.
+ *
+ * @example
+ * ```ts
+ * import type { Context } from 'hono';
+ * import type { HonoHeaderContextLike } from '@exponentialcms/node/hono';
+ *
+ * declare const c: Context;
+ * const like: HonoHeaderContextLike = c;
+ * ```
+ */
 export interface HonoHeaderContextLike extends HonoContextLike {
   res: Response;
 }
 
+/**
+ * A Hono handler, `(c) => Promise<Response>`, as every Hono function of this package returns it.
+ *
+ * @example
+ * ```ts
+ * import { Hono } from 'hono';
+ * import { exponentialPreviewExit, type HonoHandler } from '@exponentialcms/node/hono';
+ *
+ * const exit: HonoHandler = exponentialPreviewExit();
+ * new Hono().get('/api/preview/exit', exit);
+ * ```
+ */
 export type HonoHandler = (c: HonoContextLike) => Promise<Response>;
 
+/**
+ * The options of the Hono {@link exponentialWebhook}: every option of `createWebhookReceiver()` of
+ * `@exponentialcms/client`, and `limitBytes` (default 1 MiB; 413 beyond).
+ *
+ * @example
+ * ```ts
+ * import type { HonoWebhookOptions } from '@exponentialcms/node/hono';
+ *
+ * const options: HonoWebhookOptions = { secret: 'from-env', invalidate: (tags) => cdn.purgeTags(tags), limitBytes: 64 * 1024 };
+ * ```
+ */
 export interface HonoWebhookOptions extends WebhookReceiverOptions {
   /** The largest body read (default 1 MB, a positive integer); a larger one answers 413. */
   limitBytes?: number;
 }
 
-/** Options of the preview handlers on Hono. */
+/**
+ * Options of the Hono preview handlers besides the client's: `baseUrl`, the origin visitors see, when a proxy rewrites
+ * the address the app sees (it decides the redirect's origin and the `Secure` flag).
+ *
+ * @example
+ * ```ts
+ * import { Hono } from 'hono';
+ * import { exponentialPreview } from '@exponentialcms/node/hono';
+ *
+ * new Hono().get('/api/preview', exponentialPreview({ client, baseUrl: 'https://www.example.com' }));
+ * ```
+ */
 export interface HonoPreviewOptions {
   /** The origin of the site as visitors see it (behind a proxy that rewrites the address the app sees). */
   baseUrl?: string;
@@ -61,11 +115,25 @@ function rebase(request: Request, baseUrl: string | undefined): Request {
 }
 
 /**
- * The POST handler of Exponential's webhooks: checks the signature over the raw bytes of c.req.raw and hands the cache
- * tags of the event to `invalidate`. A body that a middleware read before (c.req.json()) answers 500 with the reason;
- * a body above `limitBytes` (declared or streamed) answers 413.
+ * The Hono `POST` handler of Exponential's webhooks, on any runtime Hono runs on (Node, Bun, Deno, Workers). It
+ * verifies the signature over the raw bytes of `c.req.raw` and hands the cache tags of the event to `invalidate`. A body
+ * a middleware already read (`c.req.json()`) answers 500 with the reason; a body above `limitBytes` (declared or
+ * streamed) answers 413; another method answers 405 with `Allow: POST`. An error of `invalidate` is thrown to Hono's
+ * error handler.
  *
- *   app.post('/api/revalidate', exponentialWebhook({ secret, invalidate: (tags) => cdn.purgeTags(tags) }));
+ * @param options - See {@link HonoWebhookOptions}.
+ *
+ * @example
+ * ```ts
+ * import { Hono } from 'hono';
+ * import { exponentialWebhook } from '@exponentialcms/node/hono';
+ *
+ * const app = new Hono();
+ * app.post('/api/revalidate', exponentialWebhook({
+ *   secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? 'set-me',
+ *   invalidate: (tags) => cdn.purgeTags(tags),
+ * }));
+ * ```
  */
 export function exponentialWebhook(options: HonoWebhookOptions): HonoHandler {
   const limit = checkLimit(options.limitBytes);
@@ -82,11 +150,18 @@ export function exponentialWebhook(options: HonoWebhookOptions): HonoHandler {
 }
 
 /**
- * The GET handler of draft previews: /api/preview?token=<preview token>&to=/path. It checks the token with the site,
- * keeps it in an HttpOnly cookie (Secure on https, or with `secure: true`) and redirects to a path of this site only;
- * every answer is no-store.
+ * The Hono `GET` handler of draft previews: checks the token with the site, keeps it in an `HttpOnly` cookie
+ * (`Secure` on https, or `secure: true`) and redirects to a path of this site only; every answer is `no-store`.
  *
- *   app.get('/api/preview', exponentialPreview({ client, secure: true }));
+ * @param options - `PreviewHandlerOptions` of the client and {@link HonoPreviewOptions}.
+ *
+ * @example
+ * ```ts
+ * import { Hono } from 'hono';
+ * import { exponentialPreview } from '@exponentialcms/node/hono';
+ *
+ * new Hono().get('/api/preview', exponentialPreview({ client, secure: true }));
+ * ```
  */
 export function exponentialPreview(options: PreviewHandlerOptions & HonoPreviewOptions): HonoHandler {
   const { baseUrl, ...rest } = options;
@@ -95,9 +170,17 @@ export function exponentialPreview(options: PreviewHandlerOptions & HonoPreviewO
 }
 
 /**
- * The GET handler that ends a preview: drops the cookie and redirects to a path of this site.
+ * The Hono `GET` handler that ends a preview: drops the cookie and redirects to a path of this site.
  *
- *   app.get('/api/preview/exit', exponentialPreviewExit());
+ * @param options - `cookieName`, `path` and {@link HonoPreviewOptions}.
+ *
+ * @example
+ * ```ts
+ * import { Hono } from 'hono';
+ * import { exponentialPreviewExit } from '@exponentialcms/node/hono';
+ *
+ * new Hono().get('/api/preview/exit', exponentialPreviewExit());
+ * ```
  */
 export function exponentialPreviewExit(options: { cookieName?: string; path?: string } & HonoPreviewOptions = {}): HonoHandler {
   const { baseUrl, ...rest } = options;
@@ -106,17 +189,29 @@ export function exponentialPreviewExit(options: { cookieName?: string; path?: st
 }
 
 /**
- * Tags the response of the context (c.res.headers, which Hono carries into the response the route returns) with the
- * purge tags of the answers the page shows, in the header of your CDN; call it once per query (tags are joined), after
- * setting Cache-Control. With the preview cookie the response is made private (makePrivate); private, cookie-setting
- * and non-2xx responses get no tags; tags that do not fit into one header give `no-store` (or
- * `overflowCacheControl`).
+ * Tags the response of a Hono context (`c.res.headers`, which Hono carries into the response the route returns) with
+ * the purge tags of the answers the page shows. Call it once per query (tags are joined), after setting
+ * `Cache-Control` (`c.header()`). With the preview cookie the response is made private; private, cookie-setting and
+ * non-2xx responses get no tags; tags that do not fit one header give `no-store` (or `overflowCacheControl`).
  *
- *   app.get('/*', async (c) => {
- *     const result = await client.execute(PAGE, { alias: c.req.path });
- *     cacheTagHeaders(c, result.cacheTags, 'cloudflare');
- *     return c.html(render(result.data));
- *   });
+ * @param c - The context.
+ * @param tags - `ClientResult.cacheTags` of one query.
+ * @param cdn - Default `exponential`.
+ * @param options - See {@link CacheTagOptions}.
+ *
+ * @example
+ * ```ts
+ * import { Hono } from 'hono';
+ * import { cacheTagHeaders } from '@exponentialcms/node/hono';
+ *
+ * const app = new Hono();
+ * app.get('/*', async (c) => {
+ *   c.header('Cache-Control', 'public, s-maxage=300');
+ *   const result = await client.execute(PAGE, { alias: c.req.path.slice(1) });
+ *   cacheTagHeaders(c, result.cacheTags, 'cloudflare');
+ *   return c.html(render(result.data));
+ * });
+ * ```
  */
 export function cacheTagHeaders(
   c: HonoHeaderContextLike,

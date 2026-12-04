@@ -2,6 +2,11 @@
 
 ## 1.0.0 (not released yet)
 
+- Updated: documentation: a guide per topic (getting started, installation, configuration, authentication, errors
+  and retries, caching, SSR/SSG/edge, languages, testing, security, performance, troubleshooting, FAQ, upgrading,
+  maintainers, glossary), a deep dive per framework and for the shared helpers, an API reference of every subpath
+  generated from TSDoc with an example for every export, and 14 runnable examples on real Express 5, Fastify 5 and
+  Hono servers; CI type-checks every code block of the documentation and runs the examples.
 - Added: the shared Node pieces `readRawBody()` (1 MB limit, 413 beyond), `rawBodyOf()` (raw bodies kept by NestJS or
   a body parser; 500 for a body that was parsed without them), `toWebRequest()`, `sendWebResponse()`, `checkLimit()`
   and `applyNodeCacheTags()` (the cache rules of the client on Node responses).

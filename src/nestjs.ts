@@ -38,10 +38,33 @@ import {
 } from './node.js';
 import { applyNodeCacheTags, hasPreviewCookie, type CacheTagOptions } from './tags.js';
 
-/** What the helpers read of the request of @Req() (an Express request, or a Fastify request with .raw). */
+/**
+ * What the NestJS helpers read of the request of `\@Req()`: an Express request (with `rawBody` when Nest was
+ * created with `rawBody: true`), or the Node request of the Fastify platform.
+ *
+ * @example
+ * ```ts
+ * import type { Request } from 'express';
+ * import type { NestRequestLike } from '@exponentialcms/node/nestjs';
+ *
+ * declare const req: Request & { rawBody?: Buffer };
+ * const like: NestRequestLike = req;
+ * ```
+ */
 export type NestRequestLike = ParsedRequestLike;
 
-/** The reply of the Fastify platform. */
+/**
+ * The reply of Nest's Fastify platform, as the helpers use it.
+ *
+ * @example
+ * ```ts
+ * import type { FastifyReply } from 'fastify';
+ * import type { NestFastifyReplyLike } from '@exponentialcms/node/nestjs';
+ *
+ * declare const reply: FastifyReply;
+ * const like: NestFastifyReplyLike = reply;
+ * ```
+ */
 export interface NestFastifyReplyLike {
   code(status: number): unknown;
   header(name: string, value: string | string[]): unknown;
@@ -51,11 +74,51 @@ export interface NestFastifyReplyLike {
   statusCode?: number;
 }
 
-/** The response of @Res(): an Express response (a Node ServerResponse) or a Fastify reply. */
+/**
+ * The response of `\@Res()`: an Express response (Express platform) or a Fastify reply (Fastify platform). The helpers
+ * tell them apart by `code()` and `send()`.
+ *
+ * @example
+ * ```ts
+ * import type { Response } from 'express';
+ * import type { NestResponseLike } from '@exponentialcms/node/nestjs';
+ *
+ * declare const res: Response;
+ * const like: NestResponseLike = res;
+ * ```
+ */
 export type NestResponseLike = (ServerResponseLike & { getHeader(name: string): unknown; removeHeader(name: string): unknown }) | NestFastifyReplyLike;
 
+/**
+ * A helper bound to a controller method: `(req, res) => Promise<void>`. It writes the whole answer, so the method
+ * uses `\@Res()` (not `passthrough`).
+ *
+ * @example
+ * ```ts
+ * import { exponentialPreviewExit, type NestHandler } from '@exponentialcms/node/nestjs';
+ *
+ * const exit: NestHandler = exponentialPreviewExit();
+ * ```
+ */
 export type NestHandler = (req: NestRequestLike, res: NestResponseLike) => Promise<void>;
 
+/**
+ * The options of the NestJS {@link exponentialWebhook}: every option of `createWebhookReceiver()` of
+ * `@exponentialcms/client`, every {@link WebRequestOptions}, `limitBytes` (default 1 MiB) and `logger` (where an error
+ * of `invalidate` is logged; default `console.error`; Nest's `Logger` fits).
+ *
+ * @example
+ * ```ts
+ * import { Logger } from '@nestjs/common';
+ * import type { NestWebhookOptions } from '@exponentialcms/node/nestjs';
+ *
+ * const options: NestWebhookOptions = {
+ *   secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? 'set-me',
+ *   invalidate: (tags) => cdn.purgeTags(tags),
+ *   logger: new Logger('ExponentialWebhook'),
+ * };
+ * ```
+ */
 export interface NestWebhookOptions extends WebhookReceiverOptions, WebRequestOptions {
   /** The largest body read (default 1 MB, a positive integer); a larger one answers 413. */
   limitBytes?: number;
@@ -87,13 +150,32 @@ function plain(status: number, text: string, extra: Record<string, string> = {})
 }
 
 /**
- * The webhook route of a controller: checks the signature over req.rawBody (start Nest with { rawBody: true }) and
- * hands the cache tags of the event to `invalidate`. Without the raw body it answers 500 with the reason instead of
- * verifying a serialized copy of the parsed JSON. An error of `invalidate` answers 500 and is logged (`logger`);
- * the response is complete, so nothing is thrown at Nest afterwards.
+ * The webhook route of a NestJS controller: verifies the signature over `req.rawBody` (create the app with
+ * `NestFactory.create(AppModule, { rawBody: true })`) and hands the cache tags of the event to `invalidate`. Without
+ * the raw body it answers 500 with the reason; above `limitBytes` 413; another method 405. An error of `invalidate`
+ * answers 500 and is logged with `logger`; nothing is thrown at Nest after the answer.
  *
- *   @Post('revalidate')
- *   revalidate(@Req() req: RawBodyRequest<Request>, @Res() res: Response) { return this.webhook(req, res); }
+ * @param options - See {@link NestWebhookOptions}.
+ *
+ * @example
+ * ```ts
+ * import { Controller, Post, Req, Res, type RawBodyRequest } from '@nestjs/common';
+ * import type { Request, Response } from 'express';
+ * import { exponentialWebhook } from '@exponentialcms/node/nestjs';
+ *
+ * \@Controller('api')
+ * export class RevalidateController {
+ *   private readonly webhook = exponentialWebhook({
+ *     secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? 'set-me',
+ *     invalidate: (tags) => cdn.purgeTags(tags),
+ *   });
+ *
+ *   \@Post('revalidate')
+ *   revalidate(\@Req() req: RawBodyRequest<Request>, \@Res() res: Response): Promise<void> {
+ *     return this.webhook(req, res);
+ *   }
+ * }
+ * ```
  */
 export function exponentialWebhook(options: NestWebhookOptions): NestHandler {
   const limit = checkLimit(options.limitBytes);
@@ -139,10 +221,27 @@ function guard(handler: NestHandler): NestHandler {
 }
 
 /**
- * The preview route of a controller: /api/preview?token=<preview token>&to=/path. It checks the token with the site,
- * keeps it in an HttpOnly cookie and redirects to a path of this site only.
+ * The preview route of a NestJS controller: `/api/preview?token=<preview token>&to=/path`. Checks the token with
+ * the site, keeps it in an `HttpOnly` cookie and redirects to a path of this site only.
  *
- *   @Get('preview') open(@Req() req: Request, @Res() res: Response) { return this.preview(req, res); }
+ * @param options - `PreviewHandlerOptions` of the client and {@link WebRequestOptions}.
+ *
+ * @example
+ * ```ts
+ * import { Controller, Get, Req, Res } from '@nestjs/common';
+ * import type { Request, Response } from 'express';
+ * import { exponentialPreview } from '@exponentialcms/node/nestjs';
+ *
+ * \@Controller('api')
+ * export class PreviewController {
+ *   private readonly preview = exponentialPreview({ client });
+ *
+ *   \@Get('preview')
+ *   open(\@Req() req: Request, \@Res() res: Response): Promise<void> {
+ *     return this.preview(req, res);
+ *   }
+ * }
+ * ```
  */
 export function exponentialPreview(options: PreviewHandlerOptions & WebRequestOptions): NestHandler {
   const handle = createPreviewHandler(options);
@@ -150,9 +249,26 @@ export function exponentialPreview(options: PreviewHandlerOptions & WebRequestOp
 }
 
 /**
- * The route that ends a preview: drops the cookie and redirects to a path of this site.
+ * The route of a NestJS controller that ends a preview: drops the cookie and redirects to a path of this site.
  *
- *   @Get('preview/exit') exit(@Req() req: Request, @Res() res: Response) { return this.previewExit(req, res); }
+ * @param options - `cookieName`, `path` and {@link WebRequestOptions}.
+ *
+ * @example
+ * ```ts
+ * import { Controller, Get, Req, Res } from '@nestjs/common';
+ * import type { Request, Response } from 'express';
+ * import { exponentialPreviewExit } from '@exponentialcms/node/nestjs';
+ *
+ * \@Controller('api')
+ * export class PreviewExitController {
+ *   private readonly previewExit = exponentialPreviewExit();
+ *
+ *   \@Get('preview/exit')
+ *   exit(\@Req() req: Request, \@Res() res: Response): Promise<void> {
+ *     return this.previewExit(req, res);
+ *   }
+ * }
+ * ```
  */
 export function exponentialPreviewExit(options: { cookieName?: string; path?: string } & WebRequestOptions = {}): NestHandler {
   const handle = createPreviewExitHandler(options);
@@ -160,17 +276,34 @@ export function exponentialPreviewExit(options: { cookieName?: string; path?: st
 }
 
 /**
- * Tags the response of a controller with the purge tags of the answers it shows, in the header of your CDN; call it
- * once per query (tags are joined), after setting Cache-Control. With the preview cookie on the request, the response
- * is made private (private, no-store, no tag or CDN cache header, Vary: Cookie); private, cookie-setting and non-2xx
- * responses get no tags; tags that do not fit into one header give `no-store` (or `overflowCacheControl`). Works with
- * @Res({ passthrough: true }) too.
+ * Tags the response of a NestJS controller (Express response or Fastify reply) with the purge tags of the answers
+ * it shows. Call it once per query, after setting `Cache-Control`. With the preview cookie on the request the response
+ * is made private; private, cookie-setting and non-2xx responses get no tags; tags that do not fit one header give
+ * `no-store` (or `overflowCacheControl`). Works with `\@Res({ passthrough: true })`.
  *
- *   @Get('*') async page(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
- *     const result = await client.execute(PAGE, { alias: req.path });
+ * @param req - The request (its `Cookie` header).
+ * @param res - The response.
+ * @param tags - `ClientResult.cacheTags` of one query.
+ * @param cdn - Default `exponential`.
+ * @param options - See {@link CacheTagOptions}.
+ *
+ * @example
+ * ```ts
+ * import { Controller, Get, Req, Res } from '@nestjs/common';
+ * import type { Request, Response } from 'express';
+ * import { cacheTagHeaders } from '@exponentialcms/node/nestjs';
+ *
+ * \@Controller()
+ * export class PageController {
+ *   \@Get('*')
+ *   async page(\@Req() req: Request, \@Res({ passthrough: true }) res: Response): Promise<unknown> {
+ *     res.setHeader('Cache-Control', 'public, s-maxage=300');
+ *     const result = await client.execute(PAGE, { alias: req.path.slice(1) });
  *     cacheTagHeaders(req, res, result.cacheTags, 'cloudflare');
  *     return result.data;
  *   }
+ * }
+ * ```
  */
 export function cacheTagHeaders(
   req: { headers: Record<string, string | string[] | undefined> },

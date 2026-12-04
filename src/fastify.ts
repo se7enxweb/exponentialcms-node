@@ -29,7 +29,19 @@ import {
 import { MethodNotAllowedError, checkLimit, toWebRequest, type IncomingMessageLike, type WebRequestOptions } from './node.js';
 import { applyNodeCacheTags, hasPreviewCookie, type CacheTagOptions } from './tags.js';
 
-/** What the plugin reads of a Fastify request. */
+/**
+ * What the Fastify plugin reads of a request: `raw` (the Node request), `body`, `protocol` (honors Fastify's
+ * `trustProxy`) and `headers`.
+ *
+ * @example
+ * ```ts
+ * import type { FastifyRequest } from 'fastify';
+ * import type { FastifyRequestLike } from '@exponentialcms/node/fastify';
+ *
+ * declare const request: FastifyRequest;
+ * const like: FastifyRequestLike = request;
+ * ```
+ */
 export interface FastifyRequestLike {
   raw: IncomingMessageLike;
   body?: unknown;
@@ -38,7 +50,18 @@ export interface FastifyRequestLike {
   headers: Record<string, string | string[] | undefined>;
 }
 
-/** What the plugin calls on a Fastify reply. */
+/**
+ * What the plugin calls on a Fastify reply: `code`, `header`, `removeHeader`, `getHeader`, `send`, `statusCode`.
+ *
+ * @example
+ * ```ts
+ * import type { FastifyReply } from 'fastify';
+ * import type { FastifyReplyLike } from '@exponentialcms/node/fastify';
+ *
+ * declare const reply: FastifyReply;
+ * const like: FastifyReplyLike = reply;
+ * ```
+ */
 export interface FastifyReplyLike {
   code(status: number): FastifyReplyLike;
   header(name: string, value: string | string[]): FastifyReplyLike;
@@ -48,17 +71,67 @@ export interface FastifyReplyLike {
   statusCode?: number;
 }
 
+/**
+ * A route handler of the plugin: `(request, reply) => Promise<reply>`.
+ *
+ * @example
+ * ```ts
+ * import type { FastifyRouteHandlerLike } from '@exponentialcms/node/fastify';
+ *
+ * const ok: FastifyRouteHandlerLike = async (_request, reply) => reply.code(204).send();
+ * ```
+ */
 export type FastifyRouteHandlerLike = (request: FastifyRequestLike, reply: FastifyReplyLike) => Promise<FastifyReplyLike>;
 
+/**
+ * The content-type parser the plugin registers in its own context: it hands every body on as the raw buffer.
+ *
+ * @example
+ * ```ts
+ * import type { ContentTypeParserLike } from '@exponentialcms/node/fastify';
+ *
+ * const keepRaw: ContentTypeParserLike = (_request, body, done) => done(null, body);
+ * ```
+ */
 export type ContentTypeParserLike = (request: unknown, body: unknown, done: (error: Error | null, body?: unknown) => void) => void;
 
-/** What the plugin calls on the (encapsulated) Fastify instance. */
+/**
+ * What the plugin calls on its encapsulated Fastify instance: `removeAllContentTypeParsers`,
+ * `addContentTypeParser`, `route`.
+ *
+ * @example
+ * ```ts
+ * import Fastify from 'fastify';
+ * import type { FastifyInstanceLike } from '@exponentialcms/node/fastify';
+ *
+ * const app = Fastify();
+ * const like: FastifyInstanceLike = app;
+ * ```
+ */
 export interface FastifyInstanceLike {
   removeAllContentTypeParsers(): unknown;
   addContentTypeParser(type: string, options: { parseAs: 'buffer'; bodyLimit?: number }, parser: ContentTypeParserLike): unknown;
   route(options: { method: string | string[]; url: string; handler: FastifyRouteHandlerLike; bodyLimit?: number }): unknown;
 }
 
+/**
+ * The options of {@link exponentialFastify}: which routes to add (`webhook`, `preview`, `previewExit`, each with its
+ * own `route`), `bodyLimit` (default 1 MiB) of the webhook route, Fastify's own `prefix`, and
+ * {@link WebRequestOptions} for every route.
+ *
+ * @example
+ * ```ts
+ * import type { ExponentialFastifyOptions } from '@exponentialcms/node/fastify';
+ *
+ * const options: ExponentialFastifyOptions = {
+ *   prefix: '/api',
+ *   bodyLimit: 64 * 1024,
+ *   webhook: { secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? 'set-me', invalidate: (tags) => cdn.purgeTags(tags), route: '/revalidate' },
+ *   preview: { client, route: '/preview', secure: true },
+ *   previewExit: { route: '/preview/exit' },
+ * };
+ * ```
+ */
 export interface ExponentialFastifyOptions extends WebRequestOptions {
   /** The webhook route (POST, default /revalidate). */
   webhook?: WebhookReceiverOptions & { route?: string };
@@ -95,9 +168,28 @@ function routePath(path: string | undefined, fallback: string): string {
 }
 
 /**
- * The plugin: register it with app.register(exponentialFastify, options) (not wrapped in fastify-plugin). Each route
- * is added only when its options are given. The webhook route reads the body raw and answers 405 to anything but
- * POST, 401 to a bad signature, 413 above bodyLimit and 204 once `invalidate` has run.
+ * The Fastify plugin (Fastify 4 and 5). Register it as it is, never wrapped in `fastify-plugin`: it runs in an
+ * encapsulated context of its own whose content-type parser keeps every body raw (`parseAs: 'buffer'`, limited to
+ * `bodyLimit`), so the JSON parser of the rest of the app is untouched. Each route is added only when its options are
+ * given: `POST <prefix>/revalidate` (`webhook`), `GET|HEAD <prefix>/preview` (`preview`) and
+ * `GET|HEAD <prefix>/preview/exit` (with `preview`, unless `previewExit: false`).
+ *
+ * @param instance - The encapsulated instance Fastify passes.
+ * @param options - See {@link ExponentialFastifyOptions}.
+ * @throws TypeError for an invalid `bodyLimit` or a route that does not start with `/`.
+ *
+ * @example
+ * ```ts
+ * import Fastify from 'fastify';
+ * import { exponentialFastify } from '@exponentialcms/node/fastify';
+ *
+ * const app = Fastify();
+ * await app.register(exponentialFastify, {
+ *   prefix: '/api',
+ *   webhook: { secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? 'set-me', invalidate: (tags) => cdn.purgeTags(tags) },
+ *   preview: { client },
+ * }); // POST /api/revalidate, GET /api/preview, GET /api/preview/exit
+ * ```
  */
 export async function exponentialFastify(instance: FastifyInstanceLike, options: ExponentialFastifyOptions): Promise<void> {
   const limit = checkLimit(options.bodyLimit, 'bodyLimit');
@@ -162,16 +254,30 @@ export async function exponentialFastify(instance: FastifyInstanceLike, options:
 }
 
 /**
- * Tags a Fastify reply with the purge tags of the answers the page shows, in the header of your CDN; call it once per
- * query (the tags are joined), after setting Cache-Control. With the preview cookie, the reply is made private
- * (private, no-store, no tag or CDN cache header, Vary: Cookie); private, cookie-setting and non-2xx replies get no
- * tags; tags that do not fit into one header give `no-store` (or `overflowCacheControl`).
+ * Tags a Fastify reply with the purge tags of the answers the page shows, in the header of your CDN. Call it once per
+ * query (tags are joined), after setting `Cache-Control` and the status. With the preview cookie on the request the
+ * reply is made private; private, cookie-setting and non-2xx replies get no tags; tags that do not fit one header give
+ * `no-store` (or `overflowCacheControl`).
  *
- *   app.get('/*', async (request, reply) => {
- *     const result = await client.execute(PAGE, { alias: request.url });
- *     cacheTagHeaders(request, reply, result.cacheTags, 'fastly');
- *     return render(result.data);
- *   });
+ * @param request - The request (its `Cookie` header).
+ * @param reply - The reply.
+ * @param tags - `ClientResult.cacheTags` of one query.
+ * @param cdn - Default `exponential`.
+ * @param options - See {@link CacheTagOptions}.
+ *
+ * @example
+ * ```ts
+ * import Fastify from 'fastify';
+ * import { cacheTagHeaders } from '@exponentialcms/node/fastify';
+ *
+ * const app = Fastify();
+ * app.get('/*', async (request, reply) => {
+ *   reply.header('Cache-Control', 'public, s-maxage=300');
+ *   const result = await client.execute(PAGE, { alias: request.url.slice(1) });
+ *   cacheTagHeaders(request, reply, result.cacheTags, 'fastly');
+ *   return render(result.data);
+ * });
+ * ```
  */
 export function cacheTagHeaders(
   request: { headers: Record<string, string | string[] | undefined> },
