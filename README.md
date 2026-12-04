@@ -1,5 +1,7 @@
 # @exponentialcms/node
 
+[![CI](https://github.com/se7enxweb/exponentialcms-node/actions/workflows/ci.yml/badge.svg)](https://github.com/se7enxweb/exponentialcms-node/actions/workflows/ci.yml) [![License: GPL-2.0-or-later OR LGPL-2.1-or-later OR MIT](https://img.shields.io/badge/license-GPL--2.0--or--later%20OR%20LGPL--2.1--or--later%20OR%20MIT-blue)](LICENSE)
+
 Node server integration for [Exponential](https://github.com/se7enxweb/exponential), the maintained PHP CMS: the
 webhook route that purges cached pages when content changes, draft previews for editors, and CDN cache tags on every
 page, for **Express**, **Fastify**, **Hono** and **NestJS**. TypeScript, ESM and CommonJS, Node 20+, no runtime
@@ -110,5 +112,7 @@ npm run lint && npm run typecheck && npm test && npm run build && npm run check:
 
 ## License
 
-GNU General Public License v2.0 or (at your option) any later version. Copyright (C) Exponential Foundation and 7x.
-See [LICENSE](LICENSE).
+Available under the GNU General Public License v2.0 or later, the GNU Lesser General Public License v2.1
+or later, or the MIT License, at your choice: `(GPL-2.0-or-later OR LGPL-2.1-or-later OR MIT)`.
+Copyright (c) 2026 7x (se7enx.com); Copyright (C) Exponential Foundation and 7x. See [LICENSE](LICENSE), [LICENSE-GPL-2.0-or-later](LICENSE-GPL-2.0-or-later),
+[LICENSE-LGPL-2.1-or-later](LICENSE-LGPL-2.1-or-later) and [LICENSE-MIT](LICENSE-MIT).

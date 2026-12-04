@@ -57,4 +57,4 @@ By design: a page with the preview cookie is `private, no-store`.
 Yes; the handlers use only what Express 4 and 5 share. CI runs Express 5.
 
 **Is it free?**
-GNU GPL v2.0 or later.
+GNU GPL v2.0 or later, GNU LGPL v2.1 or later, or MIT, at your choice (see [LICENSE](../LICENSE)).
