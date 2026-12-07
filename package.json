@@ -19,7 +19,7 @@
     "type": "git",
     "url": "git+https://github.com/se7enxweb/exponentialcms-node.git"
   },
-  "license": "(GPL-2.0-or-later OR LGPL-2.1-or-later OR MIT)",
+  "license": "MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later",
   "author": "Exponential Foundation and 7x <info@se7enx.com>",
   "type": "module",
   "main": "./dist/cjs/index.js",
@@ -99,9 +99,9 @@
     "src",
     "docs",
     "README.md",
-    "LICENSE",
-    "LICENSE-*",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "LICENSING.md",
+    "LICENSE-*"
   ],
   "sideEffects": false,
   "engines": {
@@ -124,7 +124,8 @@
     "@exponentialcms/client": "^1.0.0"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "provenance": true
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
