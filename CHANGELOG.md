@@ -30,3 +30,6 @@ to npm; everything since the start of the package is listed here.
   helpers take `secure` and `baseUrl`; `toWebRequest` keeps the query of an absolute-form target and answers 405 to
   CONNECT and TRACE; byte limits are checked when a handler is built; the NestJS webhook logs an error of `invalidate`
   instead of throwing it after the answer.
+- Updated: the README follows the shared standard of the SDK: install with peers, an API reference section, configuration, errors and security sections, a runtime table that says what CI really runs (Express 4, Fastify 4, NestJS itself and Hono on Bun, Deno or Workers are not tested in CI), related packages, and where to render content (the renderer packages).
+- Updated: CI runs the release gates as blocking checks.
+
