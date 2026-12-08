@@ -33,7 +33,7 @@ try {
   const hook = await delivery({ event: 'update', objectId: 312, nodeIds: [868], parentNodeIds: [556] });
   const answer = await fetch(`${server.base}/api/revalidate`, { method: 'POST', body: hook.body, headers: hook.headers });
   assert.equal(answer.status, 204);
-  assert.deepEqual(purged, [['c312', 'l868', 'pl556', 'l556']]);
+  assert.deepEqual(purged, [['c312', 'l868', 'pl556', 'l556', 'p556', 'dq']]);
 
   const preview = await fetch(`${server.base}/api/preview?token=exp1.good&to=/fitness`, { redirect: 'manual' });
   assert.equal(preview.status, 307);

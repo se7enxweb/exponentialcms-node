@@ -35,7 +35,7 @@ const base = await app.listen({ port: 0, host: '127.0.0.1' });
 try {
   const d = await delivery();
   assert.equal((await fetch(`${base}/api/revalidate`, { method: 'POST', body: d.body, headers: d.headers })).status, 204);
-  assert.deepEqual(purged, [['c312', 'l868', 'pl556', 'l556']]);
+  assert.deepEqual(purged, [['c312', 'l868', 'pl556', 'l556', 'p556', 'dq']]);
   assert.equal((await fetch(`${base}/api/preview?token=exp1.forged`, { redirect: 'manual' })).status, 401);
   const page = await fetch(`${base}/fitness`);
   show(page.headers.get('edge-cache-tag'));
