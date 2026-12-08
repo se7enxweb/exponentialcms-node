@@ -51,7 +51,7 @@ test('the webhook verifies req.rawBody (rawBody: true) on both platforms', async
   const headers2 = Object.fromEntries(Object.entries(again.headers).map(([k, v]) => [k.toLowerCase(), v]));
   await webhook({ method: 'POST', url: '/api/revalidate', headers: headers2, body: JSON.parse(again.body), rawBody: Buffer.from(again.body) }, f.reply);
   assert.equal(f.out.status, 204);
-  assert.deepEqual(dropped, ['c7', 'l9', 'ez-all']);
+  assert.deepEqual(dropped, ['c7', 'l9', 'dq', 'ez-all']);
 });
 
 test('without the raw body, the webhook answers 500 and names rawBody: true', async () => {
