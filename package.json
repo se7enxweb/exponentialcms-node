@@ -1,6 +1,6 @@
 {
   "name": "@exponentialcms/node",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "Node server integration for the Exponential CMS: the webhook route that drops cached pages on content changes, draft previews and CDN cache tags for Express, Fastify, Hono and NestJS, on shared raw-body and Web Request helpers.",
   "keywords": [
     "exponential",
@@ -121,7 +121,7 @@
     "examples": "node scripts/clean.mjs build-examples && tsc -p tsconfig.examples.json && node scripts/run-examples.mjs"
   },
   "peerDependencies": {
-    "@exponentialcms/client": "^1.0.0"
+    "@exponentialcms/client": "^1.0.2"
   },
   "publishConfig": {
     "access": "public",
@@ -129,7 +129,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@exponentialcms/client": "github:se7enxweb/exponentialcms-client#378605dfd8cb63299cffa4bc430923178e505ab4",
+    "@exponentialcms/client": "^1.0.2",
     "@types/express": "5.0.6",
     "@types/node": "20.19.43",
     "eslint": "10.16.0",

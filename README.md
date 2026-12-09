@@ -13,9 +13,6 @@ dependencies (`@exponentialcms/client` is a peer); no framework is imported, the
 npm i @exponentialcms/node @exponentialcms/client
 ```
 
-> Not on npm yet: until the first release, install from GitHub instead:
-> `npm i github:se7enxweb/exponentialcms-node github:se7enxweb/exponentialcms-client`.
-
 Peer dependency: `@exponentialcms/client` ^1.0.0. Bring your own framework: Express 4 or 5, Fastify 4 or 5, Hono 4,
 or NestJS 10 or 11 (none is imported, the types are structural). Exponential 6.0 or later with the GraphQL API and
 webhooks set up. More: [docs/installation.md](docs/installation.md).
