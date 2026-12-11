@@ -1,6 +1,6 @@
 {
   "name": "@exponentialcms/node",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Node server integration for the Exponential CMS: the webhook route that drops cached pages on content changes, draft previews and CDN cache tags for Express, Fastify, Hono and NestJS, on shared raw-body and Web Request helpers.",
   "keywords": [
     "exponential",
