@@ -28,8 +28,9 @@ app.get('/{*splat}', async (req, res) => {
 2. your server answers                -> Cache-Control: public, s-maxage=...  Cache-Tag: ez-all,c312,l868,pl556,...
 3. the CDN keeps the page under its tags
 4. an editor publishes object 312     -> Exponential sends a webhook to /api/revalidate
-5. exponentialWebhook verifies it      -> invalidate(['c312', 'l868', 'pl556', 'l556'])
-6. you call the CDN's purge-by-tag API -> only the pages showing 312 or its location are dropped
+5. exponentialWebhook verifies it      -> invalidate(['c312', 'l868', 'pl556', 'l556', 'p556', 'dq'])
+6. you call the CDN's purge-by-tag API -> only the pages showing 312, its location, a list below its parent or a
+                                          search answer are dropped
 ```
 
 ## Cache tags
@@ -46,8 +47,10 @@ Every answer of a query names the purge tags of what it shows (`ClientResult.cac
 | `p<node>` | each node of the path (subtree) |
 | `dq` | a search: anything can change what it finds |
 
-An event purges `c<objectId>`, `l<node>` for its nodes, `pl<parent>` and `l<parent>` for each parent (both parents of
-a move), or `ez-all` for a `clear`. An event that names no ids purges `ez-all`, to be safe. A `ping` purges nothing.
+An event purges what Exponential's own purge tags name: `c<objectId>`, `l<node>` for its nodes, `pl<parent>`,
+`l<parent>` and `p<parent>` for each parent (both parents of a move), `p<node>` for every node of its paths when the
+event names them (lists deeper than the children), and `dq` (search answers) for every kind that changes content; or
+`ez-all` for a `clear`. An event that names no ids purges `ez-all`, to be safe. A `ping` purges nothing.
 
 ## `cacheTagHeaders` in each adapter
 

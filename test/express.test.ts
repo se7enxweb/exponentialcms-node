@@ -10,7 +10,7 @@ test('the webhook reads the raw body, checks the signature and invalidates', asy
   await withServer(handler, async (base) => {
     const ok = await signed();
     assert.equal((await fetch(`${base}/api/revalidate`, { method: 'POST', body: ok.body, headers: ok.headers })).status, 204);
-    assert.deepEqual(dropped, [['c7', 'l9']]);
+    assert.deepEqual(dropped, [['c7', 'l9', 'dq']]);
     const forged = await signed(undefined, 'another-secret');
     assert.equal((await fetch(`${base}/api/revalidate`, { method: 'POST', body: forged.body, headers: forged.headers })).status, 401);
     // the same bytes with other whitespace are another body: the signature does not match
@@ -56,7 +56,7 @@ test('a body parsed by express.json() without its raw bytes answers 500; express
       assert.equal((await fetch(`${base}/verify`, { method: 'POST', body: again.body, headers: again.headers })).status, 204);
     },
   );
-  assert.deepEqual(dropped, ['c7', 'l9', 'ez-all']);
+  assert.deepEqual(dropped, ['c7', 'l9', 'dq', 'ez-all']);
 });
 
 test('an error of invalidate goes to next(), or answers 500 without next', async () => {

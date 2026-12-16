@@ -19,7 +19,7 @@ test('a Hono app: webhook, preview and exit on c.req.raw', async () => {
 
   const ok = await signed();
   assert.equal((await app.request('/api/revalidate', { method: 'POST', body: ok.body, headers: ok.headers })).status, 204);
-  assert.deepEqual(dropped, ['c7', 'l9']);
+  assert.deepEqual(dropped, ['c7', 'l9', 'dq']);
   const forged = await signed(undefined, 'x');
   assert.equal((await app.request('/api/revalidate', { method: 'POST', body: forged.body, headers: forged.headers })).status, 401);
   assert.equal((await app.request('/api/revalidate')).status, 405);

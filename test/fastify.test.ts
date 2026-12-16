@@ -68,7 +68,7 @@ test('the plugin keeps bodies raw in its own context and registers the routes', 
 
   const ok = await signed();
   assert.equal((await fake.inject('POST', '/revalidate', ok.headers, ok.body)).status, 204);
-  assert.deepEqual(dropped, ['c7', 'l9']);
+  assert.deepEqual(dropped, ['c7', 'l9', 'dq']);
   const forged = await signed(undefined, 'other');
   assert.equal((await fake.inject('POST', '/revalidate', forged.headers, forged.body)).status, 401);
   assert.equal((await fake.inject('POST', '/revalidate', ok.headers)).status, 401, 'no body: nothing verifies');

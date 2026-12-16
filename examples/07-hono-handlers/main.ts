@@ -28,7 +28,7 @@ const server = await listen(async (req, res) => {
 try {
   const d = await delivery();
   assert.equal((await fetch(`${server.base}/api/revalidate`, { method: 'POST', body: d.body, headers: d.headers })).status, 204);
-  assert.deepEqual(purged, [['c312', 'l868', 'pl556', 'l556']]);
+  assert.deepEqual(purged, [['c312', 'l868', 'pl556', 'l556', 'p556', 'dq']]);
 
   const wrongMethod = await fetch(`${server.base}/api/revalidate`);
   assert.equal(wrongMethod.status, 405);

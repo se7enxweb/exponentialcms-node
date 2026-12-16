@@ -27,7 +27,7 @@ const answer = await fetch(`http://127.0.0.1:${port}/api/revalidate`, {
   headers: { 'X-Exponential-Timestamp': timestamp, 'X-Exponential-Signature': await signWebhook('test-secret', timestamp, body) },
 });
 assert.equal(answer.status, 204);
-assert.deepEqual(purged, [['c7', 'l9']]);
+assert.deepEqual(purged, [['c7', 'l9', 'dq']]);
 server.close();
 ```
 

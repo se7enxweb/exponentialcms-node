@@ -23,7 +23,7 @@ try {
   const d = await delivery({ event: 'move', objectId: 312, nodeIds: [868], oldParentNodeId: 556, newParentNodeId: 557 });
   const hook = await fetch(`${base}/api/revalidate`, { method: 'POST', body: d.body, headers: d.headers });
   assert.equal(hook.status, 204);
-  assert.deepEqual(purged[0], ['c312', 'l868', 'pl556', 'l556', 'pl557', 'l557']);
+  assert.deepEqual(purged[0], ['c312', 'l868', 'pl556', 'l556', 'p556', 'pl557', 'l557', 'p557', 'dq']);
 
   const forged = await delivery({}, { secret: 'wrong' });
   assert.equal((await fetch(`${base}/api/revalidate`, { method: 'POST', body: forged.body, headers: forged.headers })).status, 401);
